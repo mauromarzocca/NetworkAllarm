@@ -195,7 +195,7 @@ async def invia_messaggio(messaggio, chat_id, reply_markup=None, parse_mode=None
     except Exception as e:
         print(f"Errore durante l'invio del messaggio: {e}")
 
-async def invia_messaggi_divisi(messaggio, chat_id, parse_mode=None):
+async def invia_messaggi_divisi(messaggio, chat_id, parse_mode=None, reply_markup=None):
     bot = get_bot()
     if bot is None:
         print("Telegram Bot non disponibile o libreria non installata.")
@@ -205,7 +205,8 @@ async def invia_messaggi_divisi(messaggio, chat_id, parse_mode=None):
         righe = messaggio.split('\n')
         for i in range(0, len(righe), 10):
             parte = '\n'.join(righe[i:i+10])
-            messaggio_inviato = await bot.send_message(chat_id=chat_id, text=parte, parse_mode=parse_mode)
+            markup = reply_markup if (i + 10 >= len(righe)) else None
+            messaggio_inviato = await bot.send_message(chat_id=chat_id, text=parte, parse_mode=parse_mode, reply_markup=markup)
             ids.append(messaggio_inviato.message_id)
             if AUTO_DELETE_MESSAGES and DEFAULT_MESSAGE_RETENTION > 0:
                 asyncio.create_task(cancella_messaggio_dopo_delay(chat_id, messaggio_inviato.message_id, DEFAULT_MESSAGE_RETENTION))

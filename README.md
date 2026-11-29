@@ -1,6 +1,6 @@
 # NetworkAllarm
 
-Versione : 11.0.0-beta4
+Versione : 11.0.0-beta5
 
 ![logo](/img/logo.png)
 
@@ -339,6 +339,10 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
   - **Wizard Puliti Multi-Step (Option 1):** Nei flussi a passaggi multipli (Aggiungi/Modifica Dispositivo, credenziali SSH in System Advance), le richieste del bot e i testi digitati dall'utente vengono automaticamente rimossi a completamento, lasciando solo la conferma finale.
   - **Protezione & Isolamento Canale (`config.chat_id`):** Tutte le notifiche di monitoraggio, gli allarmi critici ("Tutti i dispositivi sono OFFLINE") e i log inviati al canale dedicato restano intatti e protetti da qualsiasi cancellazione.
   - **Navigazione & Modifica In-Place:** Aggiornamento in-place di tutti i menu inline per un'esperienza d'uso fluida e ordinata.
+- Versione 11.0.0-beta5 : Risoluzione Scomparsa Tastiera Persistente & Anchor Message Pattern:
+  - **Permanenza Assoluta della Tastiera (`is_persistent=True`):** Configurazione esplicita di `is_persistent=True` su `ReplyKeyboardMarkup` per impedire la chiusura o il collasso della tastiera inferiore su mobile e desktop dopo qualsiasi comando.
+  - **Anchor Message Pattern:** Preservazione dell'ancora del messaggio di avvio/intestazione durante la pulizia dei comandi precedenti, assicurando che il client Telegram mantenga sempre agganciata la tastiera personalizzata. In caso di comando a freddo o dopo un riavvio, il bot inietta e fissa automaticamente il mini-anchor header.
+  - **Iniezione Automatica su Azioni di Testo:** Integrazione automatica della tastiera personalizzata su tutte le risposte permanenti senza inline markup (`Stato Connessioni`, conferme wizard) e sui log giornalieri divisi.
 
 ---
 

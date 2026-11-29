@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-version = "11.0.0-beta4"
+version = "11.0.0-beta5"
 
 # Timestamp per health check dinamico del loop di monitoraggio
 last_monitor_heartbeat = time.time()
@@ -378,14 +378,14 @@ def aggiorna_dispositivo_manutenzione(nome, indirizzo, in_manutenzione):
         cursor.execute(query, (in_manutenzione, nome, indirizzo))
 
 # Gestione sessione interattiva chat privata: garantisce la visualizzazione di soli <comando> / <azione>
-# Mappa: chat_id -> { "cmd_id": int, "action_ids": list[int], "temp_ids": list[int] }
+# Mappa: chat_id -> { "anchor_id": int, "cmd_id": int, "action_ids": list[int], "temp_ids": list[int] }
 _chat_interactions = {}
 
 def registra_messaggio_azione(chat_id, msg_id):
     if not msg_id or str(chat_id) == str(getattr(config, 'chat_id', '')):
         return
     if chat_id not in _chat_interactions:
-        _chat_interactions[chat_id] = {"cmd_id": None, "action_ids": [], "temp_ids": []}
+        _chat_interactions[chat_id] = {"anchor_id": None, "cmd_id": None, "action_ids": [], "temp_ids": []}
     if msg_id not in _chat_interactions[chat_id]["action_ids"]:
         _chat_interactions[chat_id]["action_ids"].append(msg_id)
 
@@ -393,7 +393,7 @@ def registra_messaggio_temporaneo(chat_id, msg_id):
     if not msg_id or str(chat_id) == str(getattr(config, 'chat_id', '')):
         return
     if chat_id not in _chat_interactions:
-        _chat_interactions[chat_id] = {"cmd_id": None, "action_ids": [], "temp_ids": []}
+        _chat_interactions[chat_id] = {"anchor_id": None, "cmd_id": None, "action_ids": [], "temp_ids": []}
     if msg_id not in _chat_interactions[chat_id]["temp_ids"]:
         _chat_interactions[chat_id]["temp_ids"].append(msg_id)
 
@@ -429,10 +429,26 @@ async def pulisci_messaggi_azione(chat_id, context=None):
             pass
     session["action_ids"] = []
 
+async def pulisci_anchor(chat_id, context=None):
+    if str(chat_id) == str(getattr(config, 'chat_id', '')):
+        return
+    session = _chat_interactions.get(chat_id)
+    if not session or not session.get("anchor_id"):
+        return
+    bot = context.bot if context else get_bot()
+    if not bot:
+        return
+    try:
+        await bot.delete_message(chat_id=chat_id, message_id=session["anchor_id"])
+    except Exception:
+        pass
+    session["anchor_id"] = None
+
 async def pulisci_interazione_precedente(chat_id, context=None):
     """
     Elimina dalla chat privata il comando utente precedente e tutte le risposte/temporanei associati,
     mantenendo la chat permanentemente pulita con solo l'interazione corrente (<comando> / <azione>).
+    Preserva l'anchor_id che garantisce la presenza della tastiera persistente sullo schermo.
     Non agisce mai sui canali di notifica (config.chat_id).
     """
     if str(chat_id) == str(getattr(config, 'chat_id', '')):
@@ -458,19 +474,23 @@ async def pulisci_interazione_precedente(chat_id, context=None):
         except Exception:
             pass
 
-    _chat_interactions[chat_id] = {
-        "cmd_id": None,
-        "action_ids": [],
-        "temp_ids": []
-    }
+    session["cmd_id"] = None
+    session["action_ids"] = []
+    session["temp_ids"] = []
 
 async def invia_messaggio_ui(messaggio, chat_id, reply_markup=None, parse_mode=None, is_action=True, is_temp=False):
     """
     Invia un messaggio per l'interfaccia utente (chat privata) e lo registra automaticamente
     nella sessione dell'interazione corrente come azione principale o temporanea.
+    Se reply_markup è None su un'azione permanente in chat privata, applica get_custom_keyboard()
+    per mantenere sempre attiva la tastiera persistente alla base della chat.
     """
+    is_private = str(chat_id) != str(getattr(config, 'chat_id', ''))
+    if is_private and reply_markup is None and is_action and not is_temp:
+        reply_markup = get_custom_keyboard()
+
     msg_id = await invia_messaggio(messaggio, chat_id, reply_markup=reply_markup, parse_mode=parse_mode)
-    if msg_id and str(chat_id) != str(getattr(config, 'chat_id', '')):
+    if msg_id and is_private:
         if is_temp:
             registra_messaggio_temporaneo(chat_id, msg_id)
         elif is_action:
@@ -705,8 +725,10 @@ async def invia_log_corrente(chat_id):
 
             contenuto_da_inviare = '\n'.join(contenuto_da_inviare)
             print("Contenuto del file testuale del giorno corrente:", contenuto_da_inviare)
-            ids = await invia_messaggi_divisi(contenuto_da_inviare, chat_id)
-            if str(chat_id) != str(getattr(config, 'chat_id', '')):
+            is_private = str(chat_id) != str(getattr(config, 'chat_id', ''))
+            custom_kb = get_custom_keyboard() if is_private else None
+            ids = await invia_messaggi_divisi(contenuto_da_inviare, chat_id, reply_markup=custom_kb)
+            if is_private:
                 for mid in (ids or []):
                     registra_messaggio_azione(chat_id, mid)
     
@@ -795,13 +817,19 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     is_private = (update.effective_chat and update.effective_chat.type == "private") or (str(chat_id) != str(getattr(config, 'chat_id', '')))
     cmd_id = update.message.message_id if update.message else None
 
-    if is_private and _chat_interactions.get(chat_id, {}).get("cmd_id") != cmd_id:
+    if is_private:
         await pulisci_interazione_precedente(chat_id, context)
+        await pulisci_anchor(chat_id, context)
         _chat_interactions[chat_id] = {
+            "anchor_id": None,
             "cmd_id": cmd_id,
             "action_ids": [],
             "temp_ids": []
         }
+
+    # Reset wizard state
+    context.user_data['azione'] = None
+    context.user_data.pop('system_advance', None)
 
     nodo = get_nodo_corrente()
 
@@ -834,7 +862,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parse_mode="HTML"
     )
     if is_private and sent_msg:
-        registra_messaggio_azione(chat_id, sent_msg.message_id)
+        _chat_interactions[chat_id]["anchor_id"] = sent_msg.message_id
         
 @richiede_autorizzazione
 async def mostra_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -844,11 +872,9 @@ async def mostra_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if is_private and _chat_interactions.get(chat_id, {}).get("cmd_id") != cmd_id:
         await pulisci_interazione_precedente(chat_id, context)
-        _chat_interactions[chat_id] = {
-            "cmd_id": cmd_id,
-            "action_ids": [],
-            "temp_ids": []
-        }
+        if chat_id not in _chat_interactions:
+            _chat_interactions[chat_id] = {"anchor_id": None, "cmd_id": None, "action_ids": [], "temp_ids": []}
+        _chat_interactions[chat_id]["cmd_id"] = cmd_id
     await invia_messaggio_ui("Menu Comandi:", chat_id, reply_markup=get_keyboard())
 
 def get_keyboard():
@@ -890,7 +916,7 @@ def get_custom_keyboard():
         [button_list[2], button_list[3]],
         [button_list[4]],
         [button_list[5], button_list[6]]
-    ], resize_keyboard=True)
+    ], resize_keyboard=True, is_persistent=True)
 
 @richiede_autorizzazione
 async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1163,11 +1189,25 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if is_private and cmd_id and _chat_interactions.get(chat_id, {}).get("cmd_id") != cmd_id:
         await pulisci_interazione_precedente(chat_id, context)
-        _chat_interactions[chat_id] = {
-            "cmd_id": cmd_id,
-            "action_ids": [],
-            "temp_ids": []
-        }
+        if chat_id not in _chat_interactions:
+            _chat_interactions[chat_id] = {
+                "anchor_id": None,
+                "cmd_id": None,
+                "action_ids": [],
+                "temp_ids": []
+            }
+        _chat_interactions[chat_id]["cmd_id"] = cmd_id
+
+    # Se l'anchor_id è assente (es. primo comando dopo riavvio o reset), invia l'intestazione che fissa la tastiera persistente
+    if is_private and _chat_interactions.get(chat_id, {}).get("anchor_id") is None and update.message and update.message.text != "☑️ Start":
+        nodo = get_nodo_corrente()
+        anchor_msg = await update.message.reply_text(
+            f"🤖 <b>HomeBot</b> | Nodo attivo: <b>{nodo}</b> (v{version})",
+            reply_markup=get_custom_keyboard(),
+            parse_mode="HTML"
+        )
+        if anchor_msg:
+            _chat_interactions[chat_id]["anchor_id"] = anchor_msg.message_id
 
     # Reset di eventuali flussi interattivi pendenti all'invio di un nuovo comando da tastiera
     context.user_data['azione'] = None
