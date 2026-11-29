@@ -343,6 +343,8 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
   - **Permanenza Assoluta della Tastiera (`is_persistent=True`):** Configurazione esplicita di `is_persistent=True` su `ReplyKeyboardMarkup` per impedire la chiusura o il collasso della tastiera inferiore su mobile e desktop dopo qualsiasi comando.
   - **Anchor Message Pattern:** Preservazione dell'ancora del messaggio di avvio/intestazione durante la pulizia dei comandi precedenti, assicurando che il client Telegram mantenga sempre agganciata la tastiera personalizzata. In caso di comando a freddo o dopo un riavvio, il bot inietta e fissa automaticamente il mini-anchor header.
   - **Iniezione Automatica su Azioni di Testo:** Integrazione automatica della tastiera personalizzata su tutte le risposte permanenti senza inline markup (`Stato Connessioni`, conferme wizard) e sui log giornalieri divisi.
+- Versione 11.0.0-beta6 : Tastiera Dinamica a Livelli & Sottomenu Persistenti:
+  - **Tastiera Dinamica a Livelli (Hierarchical Reply Keyboard):** Ogni sottomenu (`Gestione Dispositivo`, `Manutenzione Globale`, `Manutenzione Temporanea`, elenchi di navigazione e wizard di input) è ora provvisto di una tastiera personalizzata inferiore dedicata e persistente (`is_persistent=True`), dotata di pulsanti contestuali e opzione rapida di ritorno (`[⬅️ Menu Principale]`, `[⬅️ Gestione Dispositivo]` o `[❌ Annulla]`), eliminando completamente qualsiasi scomparsa o collasso della tastiera nei sottomenu.
 
 ---
 

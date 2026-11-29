@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-version = "11.0.0-beta5"
+version = "11.0.0-beta6"
 
 # Timestamp per health check dinamico del loop di monitoraggio
 last_monitor_heartbeat = time.time()
@@ -918,6 +918,50 @@ def get_custom_keyboard():
         [button_list[5], button_list[6]]
     ], resize_keyboard=True, is_persistent=True)
 
+def get_gestione_dispositivo_keyboard():
+    return ReplyKeyboardMarkup([
+        [KeyboardButton("➕ Aggiungi Dispositivo"), KeyboardButton("✏️ Modifica Dispositivo")],
+        [KeyboardButton("🗑️ Cancella Dispositivo"), KeyboardButton("👻 Modalità Invisibile")],
+        [KeyboardButton("⬅️ Menu Principale")]
+    ], resize_keyboard=True, is_persistent=True)
+
+def get_manutenzione_keyboard():
+    return ReplyKeyboardMarkup([
+        [KeyboardButton("✅ Attiva (ON)"), KeyboardButton("❌ Disattiva (OFF)")],
+        [KeyboardButton("🔧 Manutenzione Dispositivo")],
+        [KeyboardButton("⬅️ Menu Principale")]
+    ], resize_keyboard=True, is_persistent=True)
+
+def get_manutenzione_temporanea_keyboard():
+    return ReplyKeyboardMarkup([
+        [KeyboardButton("⏱️ 30 Minuti"), KeyboardButton("⏱️ 1 Ora"), KeyboardButton("⏱️ 2 Ore")],
+        [KeyboardButton("⬅️ Menu Principale")]
+    ], resize_keyboard=True, is_persistent=True)
+
+def get_invisibile_keyboard():
+    return ReplyKeyboardMarkup([
+        [KeyboardButton("⬅️ Gestione Dispositivo"), KeyboardButton("⬅️ Menu Principale")]
+    ], resize_keyboard=True, is_persistent=True)
+
+def get_sub_navigation_keyboard(back_to="gestione"):
+    if back_to == "manutenzione":
+        return ReplyKeyboardMarkup([
+            [KeyboardButton("⬅️ Torna a Manutenzione"), KeyboardButton("⬅️ Menu Principale")]
+        ], resize_keyboard=True, is_persistent=True)
+    return ReplyKeyboardMarkup([
+        [KeyboardButton("⬅️ Gestione Dispositivo"), KeyboardButton("⬅️ Menu Principale")]
+    ], resize_keyboard=True, is_persistent=True)
+
+def get_annulla_keyboard():
+    return ReplyKeyboardMarkup([
+        [KeyboardButton("❌ Annulla")]
+    ], resize_keyboard=True, is_persistent=True)
+
+def get_system_advance_keyboard():
+    return ReplyKeyboardMarkup([
+        [KeyboardButton("⬅️ Menu Principale")]
+    ], resize_keyboard=True, is_persistent=True)
+
 @richiede_autorizzazione
 async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global manutenzione_programmata_scadenza
@@ -1026,9 +1070,9 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             try:
                 await query.edit_message_text(msg_text)
             except Exception:
-                await invia_messaggio_ui(msg_text, chat_id)
+                await invia_messaggio_ui(msg_text, chat_id, reply_markup=get_gestione_dispositivo_keyboard())
         else:
-            await invia_messaggio_ui(msg_text, chat_id)
+            await invia_messaggio_ui(msg_text, chat_id, reply_markup=get_gestione_dispositivo_keyboard())
     elif query.data.startswith("annulla_rimozione:") or query.data.startswith("annulla_rimozione_"):
         indirizzo_ip = query.data.split(":", 1)[1] if ":" in query.data else query.data.rsplit("_", 1)[1]
         nome_dispositivo = get_device_name_by_ip(indirizzo_ip)
@@ -1037,15 +1081,15 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             try:
                 await query.edit_message_text(msg_text)
             except Exception:
-                await invia_messaggio_ui(msg_text, chat_id)
+                await invia_messaggio_ui(msg_text, chat_id, reply_markup=get_gestione_dispositivo_keyboard())
         else:
-            await invia_messaggio_ui(msg_text, chat_id)
+            await invia_messaggio_ui(msg_text, chat_id, reply_markup=get_gestione_dispositivo_keyboard())
     elif query.data.startswith("modifica:") or (query.data.startswith("modifica_") and not query.data.startswith("modifica_dispositivo")):
         indirizzo_ip = query.data.split(":", 1)[1] if ":" in query.data else query.data.rsplit("_", 1)[1]
         nome_dispositivo = get_device_name_by_ip(indirizzo_ip)
 
         # Richiedi i nuovi dati del dispositivo come input temporaneo
-        await invia_messaggio_ui("Inserisci il nuovo nome del dispositivo:", chat_id, is_temp=True)
+        await invia_messaggio_ui("Inserisci il nuovo nome del dispositivo (oppure premi ❌ Annulla):", chat_id, reply_markup=get_annulla_keyboard(), is_temp=True)
         context.user_data['azione'] = 'modifica_nome'
         context.user_data['nome_dispositivo'] = nome_dispositivo
         context.user_data['indirizzo_ip'] = indirizzo_ip
@@ -1149,9 +1193,9 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 query_sql = ("INSERT INTO monitor (Nome, IP, Maintenence) VALUES (%s, %s, %s)")
                 cursor.execute(query_sql, (nome_dispositivo, indirizzo_ip, True))
             scrivi_log(f"Dispositivo aggiunto in manutenzione: {nome_dispositivo} - {indirizzo_ip}")
-            await invia_messaggio_ui(f"✅ Dispositivo {nome_dispositivo} ({indirizzo_ip}) aggiunto con successo in stato di manutenzione!", chat_id)
+            await invia_messaggio_ui(f"✅ Dispositivo {nome_dispositivo} ({indirizzo_ip}) aggiunto con successo in stato di manutenzione!", chat_id, reply_markup=get_gestione_dispositivo_keyboard())
         else:
-            await invia_messaggio_ui("Aggiunta del dispositivo annullata.", chat_id)
+            await invia_messaggio_ui("Aggiunta del dispositivo annullata.", chat_id, reply_markup=get_gestione_dispositivo_keyboard())
         context.user_data['azione'] = None
     elif query.data.startswith("conferma_modifica:") or query.data.startswith("conferma_modifica_"):
         conferma = "si" if "si" in query.data else "no"
@@ -1173,12 +1217,12 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     query_sql = ("UPDATE monitor SET Nome = %s, IP = %s, Maintenence = TRUE WHERE Nome = %s AND IP = %s")
                     cursor.execute(query_sql, (nuovo_nome, nuovo_indirizzo_ip, vecchio_nome, vecchio_indirizzo_ip))
                 scrivi_log(f"Modificato Dispositivo : {vecchio_nome} - {vecchio_indirizzo_ip} -> {nuovo_nome} - {nuovo_indirizzo_ip}")
-                await invia_messaggio_ui(f"✅ Dispositivo {nuovo_nome} ({nuovo_indirizzo_ip}) aggiornato con successo!", chat_id)
+                await invia_messaggio_ui(f"✅ Dispositivo {nuovo_nome} ({nuovo_indirizzo_ip}) aggiornato con successo!", chat_id, reply_markup=get_gestione_dispositivo_keyboard())
                 context.user_data['nome_dispositivo'] = nuovo_nome
             else:
-                await invia_messaggio_ui("Dati per la modifica non disponibili o sessione scaduta.", chat_id)
+                await invia_messaggio_ui("Dati per la modifica non disponibili o sessione scaduta.", chat_id, reply_markup=get_gestione_dispositivo_keyboard())
         else:
-            await invia_messaggio_ui("Modifica del dispositivo annullata.", chat_id)
+            await invia_messaggio_ui("Modifica del dispositivo annullata.", chat_id, reply_markup=get_gestione_dispositivo_keyboard())
         context.user_data['azione'] = None
 
 @richiede_autorizzazione
@@ -1213,8 +1257,9 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data['azione'] = None
     context.user_data.pop('system_advance', None)
 
-    text = update.message.text
+    text = update.message.text.strip() if update.message and update.message.text else ""
 
+    # --- 1. COMANDI MENU PRINCIPALE ---
     if text == "🔧 Manutenzione":
         await menu_manutenzione(update, context)
     elif text == "📈 Stato Connessioni":
@@ -1227,8 +1272,68 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await system_advance_menu(update, context)
     elif text == "⚙️ Gestione Dispositivo":
         await menu_gestione_dispositivo(update, context)
-    elif text == "☑️ Start":
+    elif text in ("☑️ Start", "⬅️ Menu Principale"):
         await start(update, context)
+
+    # --- 2. SOTTOMENU GESTIONE DISPOSITIVO ---
+    elif text in ("➕ Aggiungi Dispositivo", "➕ Aggiungi"):
+        await aggiungi_dispositivo_callback(update, context)
+    elif text in ("✏️ Modifica Dispositivo", "✏️ Modifica"):
+        await modifica_dispositivo(update, context)
+    elif text in ("🗑️ Cancella Dispositivo", "🗑️ Rimuovi Dispositivo", "🗑️ Cancella"):
+        await rimuovi_dispositivo(update, context)
+    elif text == "👻 Modalità Invisibile":
+        await mostra_menu_invisibile(update, context)
+    elif text == "⬅️ Gestione Dispositivo":
+        await menu_gestione_dispositivo(update, context)
+
+    # --- 3. SOTTOMENU MANUTENZIONE ---
+    elif text in ("✅ Attiva (ON)", "✅ Attiva Manutenzione"):
+        if not modalita_manutenzione:
+            await avvia_manutenzione(update, context)
+            msg_text = "🔧 <b>Manutenzione Globale Attivata!</b>"
+        else:
+            msg_text = "⚠️ La manutenzione globale è già attiva."
+        await invia_messaggio_ui(msg_text, chat_id, reply_markup=get_manutenzione_keyboard(), parse_mode="HTML")
+    elif text in ("❌ Disattiva (OFF)", "❌ Disattiva Manutenzione"):
+        if modalita_manutenzione:
+            manutenzione_programmata_scadenza = None
+            save_maintenance_data(clear_global=True)
+            await termina_manutenzione(update, context)
+            msg_text = "✅ <b>Manutenzione Globale Disattivata!</b>"
+        else:
+            msg_text = "⚠️ La manutenzione globale non è attiva."
+        await invia_messaggio_ui(msg_text, chat_id, reply_markup=get_manutenzione_keyboard(), parse_mode="HTML")
+    elif text == "🔧 Manutenzione Dispositivo":
+        await gestisci_manutenzione(update, context)
+    elif text == "⬅️ Torna a Manutenzione":
+        await menu_manutenzione(update, context)
+
+    # --- 4. SOTTOMENU MANUTENZIONE TEMPORANEA ---
+    elif text.startswith("⏱️ "):
+        val_str = text.replace("⏱️ ", "").strip()
+        if "30" in val_str:
+            minuti = 30
+        elif "1" in val_str:
+            minuti = 60
+        elif "2" in val_str:
+            minuti = 120
+        else:
+            minuti = 30
+        manutenzione_programmata_scadenza = datetime.now() + timedelta(minutes=minuti)
+        save_maintenance_data(global_expiry=manutenzione_programmata_scadenza, global_manual=False)
+        if not modalita_manutenzione:
+            await avvia_manutenzione(update, context)
+        fine_orario = manutenzione_programmata_scadenza.strftime('%H:%M:%S')
+        msg_text = f"⏳ <b>Manutenzione temporanea attivata per {minuti} minuti</b>\n(fine prevista: ore {fine_orario})."
+        await invia_messaggio_ui(msg_text, chat_id, reply_markup=get_custom_keyboard(), parse_mode="HTML")
+
+    # --- 5. ANNULLA AZIONE / WIZARD ---
+    elif text == "❌ Annulla":
+        context.user_data['azione'] = None
+        context.user_data.pop('system_advance', None)
+        await pulisci_messaggi_temporanei(chat_id, context)
+        await invia_messaggio_ui("Operazione annullata.", chat_id, reply_markup=get_custom_keyboard())
 
 @richiede_autorizzazione
 async def menu_manutenzione(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1239,59 +1344,66 @@ async def menu_manutenzione(update: Update, context: ContextTypes.DEFAULT_TYPE):
             stato_info = f"Attiva temporanea ({format_tempo_residuo(manutenzione_programmata_scadenza)})"
         else:
             stato_info = "Attiva (Manuale)"
-    keyboard = [
-        [InlineKeyboardButton("✅ Attiva (ON)", callback_data='manutenzione_on_global'),
-         InlineKeyboardButton("❌ Disattiva (OFF)", callback_data='manutenzione_off_global')],
-        [InlineKeyboardButton("🔧 Manutenzione Dispositivo", callback_data='manutenzione_dispositivo')]
-    ]
-    messaggio = f"Gestione Manutenzione Globale:\nStato attuale: {stato_info}"
-    reply_markup = InlineKeyboardMarkup(keyboard)
+
+    messaggio = (
+        f"🔧 <b>Gestione Manutenzione Globale</b>\n"
+        f"Stato attuale: <b>{stato_info}</b>\n\n"
+        f"Seleziona un'operazione dai pulsanti della tastiera in basso:\n"
+        f"• <b>✅ Attiva (ON)</b>: sospende le notifiche e gli allarmi\n"
+        f"• <b>❌ Disattiva (OFF)</b>: ripristina il normale monitoraggio\n"
+        f"• <b>🔧 Manutenzione Dispositivo</b>: gestisci i singoli host\n"
+        f"• <b>⬅️ Menu Principale</b>: ritorna al menu principale"
+    )
+    reply_markup = get_manutenzione_keyboard()
     if update.callback_query and update.callback_query.message:
         try:
-            await update.callback_query.edit_message_text(messaggio, reply_markup=reply_markup)
-            return
+            await update.callback_query.message.delete()
         except Exception:
             pass
-    await invia_messaggio_ui(messaggio, chat_id, reply_markup=reply_markup)
+    await invia_messaggio_ui(messaggio, chat_id, reply_markup=reply_markup, parse_mode="HTML")
 
 @richiede_autorizzazione
 async def menu_manutenzione_temporanea(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    testo = "Seleziona la durata della manutenzione:"
+    testo = "Seleziona la durata desiderata dai pulsanti della tastiera in basso:"
     if modalita_manutenzione and manutenzione_programmata_scadenza:
-        testo = f"Manutenzione temporanea già attiva:\n⏳ {format_tempo_residuo(manutenzione_programmata_scadenza)}\n\nPuoi reimpostare la durata:"
-    keyboard = [
-        [InlineKeyboardButton("30 Minuti", callback_data='manutenzione_temp_30'),
-         InlineKeyboardButton("1 Ora", callback_data='manutenzione_temp_60'),
-         InlineKeyboardButton("2 Ore", callback_data='manutenzione_temp_120')]
-    ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
+        testo = f"Manutenzione temporanea già attiva:\n⏳ {format_tempo_residuo(manutenzione_programmata_scadenza)}\n\nPuoi reimpostare la durata dai pulsanti in basso:"
+
+    messaggio = (
+        f"⏲️ <b>Manutenzione Temporanea Globale</b>\n\n"
+        f"{testo}\n"
+        f"• <b>⏱️ 30 Minuti</b>\n"
+        f"• <b>⏱️ 1 Ora</b>\n"
+        f"• <b>⏱️ 2 Ore</b>\n"
+        f"• <b>⬅️ Menu Principale</b>"
+    )
+    reply_markup = get_manutenzione_temporanea_keyboard()
     if update.callback_query and update.callback_query.message:
         try:
-            await update.callback_query.edit_message_text(testo, reply_markup=reply_markup)
-            return
+            await update.callback_query.message.delete()
         except Exception:
             pass
-    await invia_messaggio_ui(testo, chat_id, reply_markup=reply_markup)
+    await invia_messaggio_ui(messaggio, chat_id, reply_markup=reply_markup, parse_mode="HTML")
 
 @richiede_autorizzazione
 async def menu_gestione_dispositivo(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    keyboard = [
-        [InlineKeyboardButton("➕ Aggiungi", callback_data='aggiungi_dispositivo_callback'),
-         InlineKeyboardButton("✏️ Modifica", callback_data='modifica_dispositivo')],
-        [InlineKeyboardButton("🗑️ Cancella", callback_data='rimuovi_dispositivo'),
-         InlineKeyboardButton("👻 Modalità Invisibile", callback_data='menu_invisibile')]
-    ]
     chat_id = update.effective_chat.id
-    messaggio = "Gestione Dispositivo:"
-    reply_markup = InlineKeyboardMarkup(keyboard)
+    messaggio = (
+        "⚙️ <b>Gestione Dispositivo</b>\n\n"
+        "Seleziona un'operazione dai pulsanti della tastiera in basso:\n"
+        "• <b>➕ Aggiungi Dispositivo</b>: inserisce un nuovo host nel monitoraggio\n"
+        "• <b>✏️ Modifica Dispositivo</b>: modifica il nome o IP di un host\n"
+        "• <b>🗑️ Cancella Dispositivo</b>: rimuove un host dal database\n"
+        "• <b>👻 Modalità Invisibile</b>: esclude host dal ping o allarme generale\n"
+        "• <b>⬅️ Menu Principale</b>: ritorna al menu principale"
+    )
+    reply_markup = get_gestione_dispositivo_keyboard()
     if update.callback_query and update.callback_query.message:
         try:
-            await update.callback_query.edit_message_text(messaggio, reply_markup=reply_markup)
-            return
+            await update.callback_query.message.delete()
         except Exception:
             pass
-    await invia_messaggio_ui(messaggio, chat_id, reply_markup=reply_markup)
+    await invia_messaggio_ui(messaggio, chat_id, reply_markup=reply_markup, parse_mode="HTML")
 
 @richiede_autorizzazione
 async def mostra_menu_invisibile(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1301,7 +1413,7 @@ async def mostra_menu_invisibile(update: Update, context: ContextTypes.DEFAULT_T
         dispositivi = cursor.fetchall()
 
     if not dispositivi:
-        await invia_messaggio_ui("Nessun dispositivo configurato nel sistema.", chat_id)
+        await invia_messaggio_ui("Nessun dispositivo configurato nel sistema.", chat_id, reply_markup=get_invisibile_keyboard())
         return
 
     pulsanti = []
@@ -1330,6 +1442,20 @@ async def mostra_menu_invisibile(update: Update, context: ContextTypes.DEFAULT_T
             return
         except Exception:
             pass
+
+    is_private = (update.effective_chat and update.effective_chat.type == "private") or (str(chat_id) != str(getattr(config, 'chat_id', '')))
+    if is_private and update.message:
+        try:
+            anchor = await update.message.reply_text(
+                "👻 <b>Modalità Invisibile</b> | Usa la griglia per commutare e la tastiera in basso per uscire:",
+                reply_markup=get_invisibile_keyboard(),
+                parse_mode="HTML"
+            )
+            if anchor:
+                registra_messaggio_azione(chat_id, anchor.message_id)
+        except Exception:
+            pass
+
     await invia_messaggio_ui(messaggio, chat_id, reply_markup=keyboard, parse_mode="HTML")
 
 @richiede_autorizzazione
@@ -1420,6 +1546,20 @@ async def gestisci_manutenzione(update: Update, context: ContextTypes.DEFAULT_TY
             return
         except Exception:
             pass
+
+    is_private = (update.effective_chat and update.effective_chat.type == "private") or (str(chat_id) != str(getattr(config, 'chat_id', '')))
+    if is_private and update.message:
+        try:
+            anchor = await update.message.reply_text(
+                "🔧 <b>Manutenzione Dispositivo</b> | Seleziona un host o usa la tastiera per uscire:",
+                reply_markup=get_sub_navigation_keyboard("manutenzione"),
+                parse_mode="HTML"
+            )
+            if anchor:
+                registra_messaggio_azione(chat_id, anchor.message_id)
+        except Exception:
+            pass
+
     await invia_messaggio_ui(messaggio, chat_id, reply_markup=keyboard)
 
 @richiede_autorizzazione
@@ -1446,6 +1586,20 @@ async def system_advance_menu(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
         except Exception:
             pass
+
+    is_private = (update.effective_chat and update.effective_chat.type == "private") or (str(chat_id) != str(getattr(config, 'chat_id', '')))
+    if is_private and update.message:
+        try:
+            anchor = await update.message.reply_text(
+                "🖥️ <b>System Advance</b> | Seleziona un host o usa la tastiera per uscire:",
+                reply_markup=get_system_advance_keyboard(),
+                parse_mode="HTML"
+            )
+            if anchor:
+                registra_messaggio_azione(chat_id, anchor.message_id)
+        except Exception:
+            pass
+
     await invia_messaggio_ui(messaggio, chat_id, reply_markup=keyboard)
 
 @richiede_autorizzazione
@@ -1502,8 +1656,15 @@ async def invia_log_giornaliero(update: Update, context: ContextTypes.DEFAULT_TY
 
 @richiede_autorizzazione
 async def aggiungi_dispositivo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await invia_messaggio_ui("Inserisci il nome del dispositivo:", update.effective_chat.id, is_temp=True)
+    chat_id = update.effective_chat.id
     context.user_data['azione'] = 'aggiungi_dispositivo_nome'
+    await invia_messaggio_ui(
+        "➕ <b>Aggiungi Dispositivo</b>\n\nInserisci il nome del dispositivo (oppure premi ❌ Annulla):",
+        chat_id,
+        reply_markup=get_annulla_keyboard(),
+        parse_mode="HTML",
+        is_temp=True
+    )
 
 @richiede_autorizzazione
 async def invia_info_avanzate(update: Update, context: ContextTypes.DEFAULT_TYPE, nome_dispositivo, indirizzo_ip):
@@ -1514,7 +1675,13 @@ async def invia_info_avanzate(update: Update, context: ContextTypes.DEFAULT_TYPE
         'nome_dispositivo': nome_dispositivo,
         'indirizzo_ip': indirizzo_ip
     }
-    await invia_messaggio_ui("Inserisci l'username per la connessione SSH:", chat_id, is_temp=True)
+    await invia_messaggio_ui(
+        f"🖥️ <b>System Advance ({nome_dispositivo})</b>\n\nInserisci l'username per la connessione SSH (oppure premi ❌ Annulla):",
+        chat_id,
+        reply_markup=get_annulla_keyboard(),
+        parse_mode="HTML",
+        is_temp=True
+    )
 
 def is_valid_ip_or_host(target):
     """
@@ -1543,19 +1710,33 @@ async def gestisci_azione(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if is_private and update.message:
         registra_messaggio_temporaneo(chat_id, update.message.message_id)
 
+    # Intercetta comandi di annullamento o ritorno dalla tastiera durante wizard
+    if update.message and update.message.text in ("❌ Annulla", "⬅️ Menu Principale", "⬅️ Gestione Dispositivo", "⬅️ Torna a Manutenzione"):
+        context.user_data['azione'] = None
+        context.user_data.pop('system_advance', None)
+        await pulisci_messaggi_temporanei(chat_id, context)
+        await pulisci_messaggi_azione(chat_id, context)
+        if update.message.text == "⬅️ Menu Principale":
+            await start(update, context)
+        elif update.message.text == "⬅️ Torna a Manutenzione":
+            await menu_manutenzione(update, context)
+        else:
+            await menu_gestione_dispositivo(update, context)
+        return
+
     azione = context.user_data.get('azione')
     if azione == 'aggiungi_dispositivo_nome':
         nome_dispositivo = update.message.text
         context.user_data['nome_dispositivo'] = nome_dispositivo
         context.user_data['azione'] = 'aggiungi_dispositivo_indirizzo'
-        await invia_messaggio_ui("Inserisci l'indirizzo IP o l'hostname del dispositivo (es. 192.168.1.100 o nas.local):", chat_id, is_temp=True)
+        await invia_messaggio_ui("Inserisci l'indirizzo IP o l'hostname del dispositivo (es. 192.168.1.100 o nas.local):", chat_id, reply_markup=get_annulla_keyboard(), is_temp=True)
     elif azione == 'aggiungi_dispositivo_indirizzo':
         indirizzo_ip = update.message.text.strip()
         nome_dispositivo = context.user_data.get('nome_dispositivo')
 
         # Verifica se l'indirizzo IP o hostname è valido
         if not is_valid_ip_or_host(indirizzo_ip):
-            await invia_messaggio_ui("⚠️ Indirizzo IP o Hostname non valido. Riprova:", chat_id, is_temp=True)
+            await invia_messaggio_ui("⚠️ Indirizzo IP o Hostname non valido. Riprova:", chat_id, reply_markup=get_annulla_keyboard(), is_temp=True)
             return
 
         # Verifica se l'indirizzo IP è già presente nel database
@@ -1567,7 +1748,7 @@ async def gestisci_azione(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if result:
             await pulisci_messaggi_temporanei(chat_id, context)
             await pulisci_messaggi_azione(chat_id, context)
-            await invia_messaggio_ui(f"⚠️ Il dispositivo con l'indirizzo IP {indirizzo_ip} è già presente nel database.", chat_id)
+            await invia_messaggio_ui(f"⚠️ Il dispositivo con l'indirizzo IP {indirizzo_ip} è già presente nel database.", chat_id, reply_markup=get_gestione_dispositivo_keyboard())
             context.user_data['azione'] = None
             return
 
@@ -1581,7 +1762,7 @@ async def gestisci_azione(update: Update, context: ContextTypes.DEFAULT_TYPE):
             scrivi_log(f"Aggiunto Dispositivo : {nome_dispositivo} - {indirizzo_ip}")
             await pulisci_messaggi_temporanei(chat_id, context)
             await pulisci_messaggi_azione(chat_id, context)
-            await invia_messaggio_ui(f"✅ Dispositivo {nome_dispositivo} ({indirizzo_ip}) aggiunto con successo!", chat_id)
+            await invia_messaggio_ui(f"✅ Dispositivo {nome_dispositivo} ({indirizzo_ip}) aggiunto con successo!", chat_id, reply_markup=get_gestione_dispositivo_keyboard())
             context.user_data['azione'] = None
             return
         else:
@@ -1597,7 +1778,7 @@ async def gestisci_azione(update: Update, context: ContextTypes.DEFAULT_TYPE):
         nuovo_nome = update.message.text
         context.user_data['nuovo_nome'] = nuovo_nome
         context.user_data['azione'] = 'modifica_indirizzo_nome'
-        await invia_messaggio_ui("Inserisci il nuovo indirizzo IP o hostname del dispositivo:", chat_id, is_temp=True)
+        await invia_messaggio_ui("Inserisci il nuovo indirizzo IP o hostname del dispositivo:", chat_id, reply_markup=get_annulla_keyboard(), is_temp=True)
 
     elif azione == 'modifica_indirizzo_nome':
         nuovo_indirizzo_ip = update.message.text.strip()
@@ -1607,7 +1788,7 @@ async def gestisci_azione(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         # Verifica se l'indirizzo IP o hostname è valido
         if not is_valid_ip_or_host(nuovo_indirizzo_ip):
-            await invia_messaggio_ui("⚠️ Indirizzo IP o Hostname non valido. Riprova:", chat_id, is_temp=True)
+            await invia_messaggio_ui("⚠️ Indirizzo IP o Hostname non valido. Riprova:", chat_id, reply_markup=get_annulla_keyboard(), is_temp=True)
             return
 
         # Verifica se l'indirizzo IP è lo stesso di quello già presente
@@ -1620,7 +1801,7 @@ async def gestisci_azione(update: Update, context: ContextTypes.DEFAULT_TYPE):
             scrivi_log(f"Modificato Dispositivo : {vecchio_nome} - {vecchio_indirizzo_ip} -> {nuovo_nome} - {vecchio_indirizzo_ip}")
             await pulisci_messaggi_temporanei(chat_id, context)
             await pulisci_messaggi_azione(chat_id, context)
-            await invia_messaggio_ui(f"✅ Dispositivo {nuovo_nome} ({vecchio_indirizzo_ip}) aggiornato con successo!", chat_id)
+            await invia_messaggio_ui(f"✅ Dispositivo {nuovo_nome} ({vecchio_indirizzo_ip}) aggiornato con successo!", chat_id, reply_markup=get_gestione_dispositivo_keyboard())
 
             context.user_data['nome_dispositivo'] = nuovo_nome
             context.user_data['azione'] = None
@@ -1636,7 +1817,7 @@ async def gestisci_azione(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 dispositivo_esistente = result[1]
                 await pulisci_messaggi_temporanei(chat_id, context)
                 await pulisci_messaggi_azione(chat_id, context)
-                await invia_messaggio_ui(f"⚠️ Il dispositivo '{dispositivo_esistente}' con l'indirizzo IP {nuovo_indirizzo_ip} è già presente nel database.", chat_id)
+                await invia_messaggio_ui(f"⚠️ Il dispositivo '{dispositivo_esistente}' con l'indirizzo IP {nuovo_indirizzo_ip} è già presente nel database.", chat_id, reply_markup=get_gestione_dispositivo_keyboard())
                 context.user_data['nome_dispositivo'] = vecchio_nome
                 context.user_data['azione'] = None
                 return
@@ -1651,7 +1832,7 @@ async def gestisci_azione(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 scrivi_log(f"Modificato Dispositivo : {vecchio_nome} - {vecchio_indirizzo_ip} -> {nuovo_nome} - {nuovo_indirizzo_ip}")
                 await pulisci_messaggi_temporanei(chat_id, context)
                 await pulisci_messaggi_azione(chat_id, context)
-                await invia_messaggio_ui(f"✅ Dispositivo {nuovo_nome} ({nuovo_indirizzo_ip}) aggiornato con successo!", chat_id)
+                await invia_messaggio_ui(f"✅ Dispositivo {nuovo_nome} ({nuovo_indirizzo_ip}) aggiornato con successo!", chat_id, reply_markup=get_gestione_dispositivo_keyboard())
 
                 context.user_data['nome_dispositivo'] = nuovo_nome
                 context.user_data['azione'] = None
@@ -2021,6 +2202,10 @@ async def rimuovi_dispositivo(update: Update, context: ContextTypes.DEFAULT_TYPE
         cursor.execute(query)
         dispositivi = cursor.fetchall()
 
+    if not dispositivi:
+        await invia_messaggio_ui("Nessun dispositivo presente nel database.", chat_id, reply_markup=get_gestione_dispositivo_keyboard())
+        return
+
     pulsanti = []
     for dispositivo in dispositivi:
         pulsanti.append(InlineKeyboardButton(dispositivo[0], callback_data=f"rimuovi:{dispositivo[1]}"))
@@ -2028,14 +2213,28 @@ async def rimuovi_dispositivo(update: Update, context: ContextTypes.DEFAULT_TYPE
     righe.append([InlineKeyboardButton("⬅️ Gestione Dispositivo", callback_data='gestione_dispositivo')])
     keyboard = InlineKeyboardMarkup(righe)
 
-    messaggio = "🗑️ Seleziona il dispositivo da rimuovere:"
+    messaggio = "🗑️ <b>Cancella Dispositivo</b>\n\nSeleziona il dispositivo da rimuovere:"
     if update.callback_query and update.callback_query.message:
         try:
-            await update.callback_query.edit_message_text(messaggio, reply_markup=keyboard)
+            await update.callback_query.edit_message_text(messaggio, reply_markup=keyboard, parse_mode="HTML")
             return
         except Exception:
             pass
-    await invia_messaggio_ui(messaggio, chat_id, reply_markup=keyboard)
+
+    is_private = (update.effective_chat and update.effective_chat.type == "private") or (str(chat_id) != str(getattr(config, 'chat_id', '')))
+    if is_private and update.message:
+        try:
+            anchor = await update.message.reply_text(
+                "🗑️ <b>Cancella Dispositivo</b> | Seleziona un host o usa la tastiera per uscire:",
+                reply_markup=get_sub_navigation_keyboard("gestione"),
+                parse_mode="HTML"
+            )
+            if anchor:
+                registra_messaggio_azione(chat_id, anchor.message_id)
+        except Exception:
+            pass
+
+    await invia_messaggio_ui(messaggio, chat_id, reply_markup=keyboard, parse_mode="HTML")
 
 async def cancella_dispositivo_async(nome_dispositivo, indirizzo_ip):
     with get_db_cursor(commit=True) as cursor:
@@ -2052,6 +2251,10 @@ async def modifica_dispositivo(update: Update, context: ContextTypes.DEFAULT_TYP
         cursor.execute(query)
         dispositivi = cursor.fetchall()
 
+    if not dispositivi:
+        await invia_messaggio_ui("Nessun dispositivo presente nel database.", chat_id, reply_markup=get_gestione_dispositivo_keyboard())
+        return
+
     pulsanti = []
     for dispositivo in dispositivi:
         pulsanti.append(InlineKeyboardButton(dispositivo[0], callback_data=f"modifica:{dispositivo[1]}"))
@@ -2059,14 +2262,28 @@ async def modifica_dispositivo(update: Update, context: ContextTypes.DEFAULT_TYP
     righe.append([InlineKeyboardButton("⬅️ Gestione Dispositivo", callback_data='gestione_dispositivo')])
     keyboard = InlineKeyboardMarkup(righe)
 
-    messaggio = "✏️ Seleziona il dispositivo da modificare:"
+    messaggio = "✏️ <b>Modifica Dispositivo</b>\n\nSeleziona il dispositivo da modificare:"
     if update.callback_query and update.callback_query.message:
         try:
-            await update.callback_query.edit_message_text(messaggio, reply_markup=keyboard)
+            await update.callback_query.edit_message_text(messaggio, reply_markup=keyboard, parse_mode="HTML")
             return
         except Exception:
             pass
-    await invia_messaggio_ui(messaggio, chat_id, reply_markup=keyboard)
+
+    is_private = (update.effective_chat and update.effective_chat.type == "private") or (str(chat_id) != str(getattr(config, 'chat_id', '')))
+    if is_private and update.message:
+        try:
+            anchor = await update.message.reply_text(
+                "✏️ <b>Modifica Dispositivo</b> | Seleziona un host o usa la tastiera per uscire:",
+                reply_markup=get_sub_navigation_keyboard("gestione"),
+                parse_mode="HTML"
+            )
+            if anchor:
+                registra_messaggio_azione(chat_id, anchor.message_id)
+        except Exception:
+            pass
+
+    await invia_messaggio_ui(messaggio, chat_id, reply_markup=keyboard, parse_mode="HTML")
 
 async def aggiorna_nome_dispositivo(nome_vecchio, nome_nuovo, indirizzo_ip):
     with get_db_cursor(commit=True) as cursor:
@@ -2348,7 +2565,16 @@ def main():
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("menu", mostra_menu))
     application.add_handler(CallbackQueryHandler(button))
-    application.add_handler(MessageHandler(filters.TEXT & filters.Regex("^(🔧 Manutenzione|📈 Stato Connessioni|📝 Log Giornaliero|⏲️ Manutenzione Temporanea|🖥️ System Advance|⚙️ Gestione Dispositivo|☑️ Start)$"), button_handler))
+    REGEX_COMANDI_TASTIERA = (
+        r"^(🔧 Manutenzione|📈 Stato Connessioni|📝 Log Giornaliero|⏲️ Manutenzione Temporanea|"
+        r"🖥️ System Advance|⚙️ Gestione Dispositivo|☑️ Start|"
+        r"➕ Aggiungi Dispositivo|➕ Aggiungi|✏️ Modifica Dispositivo|✏️ Modifica|"
+        r"🗑️ Cancella Dispositivo|🗑️ Rimuovi Dispositivo|🗑️ Cancella|👻 Modalità Invisibile|"
+        r"✅ Attiva \(ON\)|✅ Attiva Manutenzione|❌ Disattiva \(OFF\)|❌ Disattiva Manutenzione|🔧 Manutenzione Dispositivo|"
+        r"⏱️ 30 Minuti|⏱️ 1 Ora|⏱️ 2 Ore|"
+        r"⬅️ Menu Principale|⬅️ Gestione Dispositivo|⬅️ Torna a Manutenzione|❌ Annulla)$"
+    )
+    application.add_handler(MessageHandler(filters.TEXT & filters.Regex(REGEX_COMANDI_TASTIERA), button_handler))
     application.add_handler(MessageHandler(filters.TEXT, gestisci_azione))
 
     # Carica dati manutenzione all'avvio
