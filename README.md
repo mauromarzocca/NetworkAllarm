@@ -1,6 +1,6 @@
 # NetworkAllarm
 
-Versione : 11.0.0-beta3
+Versione : 11.0.0-beta4
 
 ![logo](/img/logo.png)
 
@@ -334,6 +334,11 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
   - **Griglia a 2 Colonne Anti-Troncamento:** La griglia dei dispositivi in Modalità Invisibile adotta 2 colonne, eliminando i tagli di testo (`...`) su smartphone e garantendo perfetta distinguibilità per ogni dispositivo.
   - **Feedback Nativo Toast Telegram:** Eliminati i messaggi di testo separati sotto la tastiera; lo stato si alterna istantaneamente con notifica toast a comparsa e aggiornamento dell'icona in-place.
   - **Layout Bilanciato 2x2 per Gestione Dispositivo:** Matrice simmetrica a 4 pulsanti ampi ed ergonomici per Gestione Dispositivo.
+- Versione 11.0.0-beta4 : Clean Dashboard Chat Privata (<comando>/<azione>) & Wizard Puliti:
+  - **Clean Dashboard Chat Privata (`<comando>` / `<azione>`):** La chat 1-to-1 con il bot mantiene permanentemente solo l'ultimo comando inviato dall'utente e la relativa risposta/menu del bot. All'invio di un nuovo comando, l'interazione precedente viene integralmente cancellata.
+  - **Wizard Puliti Multi-Step (Option 1):** Nei flussi a passaggi multipli (Aggiungi/Modifica Dispositivo, credenziali SSH in System Advance), le richieste del bot e i testi digitati dall'utente vengono automaticamente rimossi a completamento, lasciando solo la conferma finale.
+  - **Protezione & Isolamento Canale (`config.chat_id`):** Tutte le notifiche di monitoraggio, gli allarmi critici ("Tutti i dispositivi sono OFFLINE") e i log inviati al canale dedicato restano intatti e protetti da qualsiasi cancellazione.
+  - **Navigazione & Modifica In-Place:** Aggiornamento in-place di tutti i menu inline per un'esperienza d'uso fluida e ordinata.
 
 ---
 
