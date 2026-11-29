@@ -1,6 +1,6 @@
 # NetworkAllarm
 
-Versione : 11.0.0-beta5
+Versione : 11.0.0-beta7
 
 ![logo](/img/logo.png)
 
@@ -345,6 +345,11 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
   - **Iniezione Automatica su Azioni di Testo:** Integrazione automatica della tastiera personalizzata su tutte le risposte permanenti senza inline markup (`Stato Connessioni`, conferme wizard) e sui log giornalieri divisi.
 - Versione 11.0.0-beta6 : Tastiera Dinamica a Livelli & Sottomenu Persistenti:
   - **Tastiera Dinamica a Livelli (Hierarchical Reply Keyboard):** Ogni sottomenu (`Gestione Dispositivo`, `Manutenzione Globale`, `Manutenzione Temporanea`, elenchi di navigazione e wizard di input) è ora provvisto di una tastiera personalizzata inferiore dedicata e persistente (`is_persistent=True`), dotata di pulsanti contestuali e opzione rapida di ritorno (`[⬅️ Menu Principale]`, `[⬅️ Gestione Dispositivo]` o `[❌ Annulla]`), eliminando completamente qualsiasi scomparsa o collasso della tastiera nei sottomenu.
+- Versione 11.0.0-beta7 : Ottimizzazione Codebase, Deduplicazione & Rimozione Dead Code:
+  - **Eliminazione Dead Code & Import Inutilizzati:** Rimosse le funzioni orfane (`aggiorna_dispositivo_manutenzione`, `aggiorna_nome_dispositivo`, `modifica_messaggio`), il menu inline legacy `/menu` (`get_keyboard()`) e il ramo non raggiungibile `elimina_dispositivo` in `gestisci_azione`.
+  - **Deduplicazione Log con `formatta_contenuto_log`:** Unificata la logica di parsing, filtraggio regex e conteggio avvii tra `invia_log_corrente` e `invia_contenuto_file`, eliminando duplicazioni massive e impiegando `get_current_log_path()`.
+  - **Centralizzazione Risoluzione Nodo in Utils:** Migrata `get_nodo_corrente()` in `utils.py` con lookup uniforme su `config.NODE_ALIASES` riutilizzato sia da `main.py` che da `notify_switch.py`.
+  - **Unificazione Manutenzione:** Unificate `termina_manutenzione_logic` e `termina_manutenzione` ed eliminati i wrapper ridondanti.
 
 ---
 

@@ -11,19 +11,31 @@ except ImportError:
 import requests
 import pytz
 
+import socket
 import queue
 import threading
 
 # Cartella principale del progetto = dove si trova questo file (ora utils.py è in root)
 APP_ROOT = os.path.dirname(os.path.abspath(__file__))
-# Cartella log (dove montare il disco condiviso)
-LOG_DIR = os.path.join(APP_ROOT, "log")
 
 # Assicurati che config.py sia trovabile
 if APP_ROOT not in sys.path:
     sys.path.insert(0, APP_ROOT)
 
 import config
+
+# Cartella log (supporta percorso relativo o assoluto da config)
+_base_log = getattr(config, 'cartella_log_base', 'log')
+LOG_DIR = _base_log if os.path.isabs(_base_log) else os.path.abspath(os.path.join(APP_ROOT, _base_log))
+
+def get_nodo_corrente():
+    """
+    Restituisce l'alias del nodo corrente configurato in config.NODE_ALIASES,
+    oppure l'hostname della macchina come fallback.
+    """
+    hostname = socket.gethostname()
+    node_aliases = getattr(config, 'NODE_ALIASES', {})
+    return node_aliases.get(hostname, hostname)
 
 @contextmanager
 def mysql_temp_config(user, password, host='localhost'):
@@ -226,16 +238,6 @@ async def cancella_messaggio_dopo_delay(chat_id, message_id, delay=DEFAULT_MESSA
         await bot.delete_message(chat_id=chat_id, message_id=message_id)
     except Exception as e:
         print(f"Errore durante la cancellazione del messaggio {message_id}: {e}")
-
-async def modifica_messaggio(chat_id, messaggio_id, nuovo_testo):
-    bot = get_bot()
-    if bot is None:
-        print("Telegram Bot non disponibile o libreria non installata.")
-        return
-    try:
-        await bot.edit_message_text(chat_id=chat_id, message_id=messaggio_id, text=nuovo_testo)
-    except Exception as e:
-        print(f"Errore durante la modifica del messaggio: {e}")
 
 def invia_messaggio_sync(messaggio, chat_id=None):
     """

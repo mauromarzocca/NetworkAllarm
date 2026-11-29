@@ -13,7 +13,7 @@ import config
 import mysql.connector
 from mysql.connector import pooling
 import socket
-from utils import scrivi_log, invia_messaggio, invia_messaggi_divisi, modifica_messaggio, get_current_log_path, cancella_messaggio_dopo_delay, check_new_release, invia_messaggio_sync
+from utils import scrivi_log, invia_messaggio, invia_messaggi_divisi, get_current_log_path, check_new_release, invia_messaggio_sync, get_nodo_corrente
 import ipaddress
 import paramiko
 import re
@@ -24,17 +24,11 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-version = "11.0.0-beta6"
+version = "11.0.0-beta7"
 
 # Timestamp per health check dinamico del loop di monitoraggio
 last_monitor_heartbeat = time.time()
 _health_startup_time = time.time()
-
-# Funzione per determinare il nodo corrente
-def get_nodo_corrente():
-    hostname = socket.gethostname()
-    node_aliases = getattr(config, 'NODE_ALIASES', {})
-    return node_aliases.get(hostname, hostname)
 
 cartella_log_base = getattr(config, 'cartella_log_base', 'log')
 credenziali = getattr(config, 'credenziali', {})
@@ -372,11 +366,6 @@ def format_tempo_residuo(scadenza_dt):
 
     return f"rimangono {tempo_str} (fine ore {orario_scadenza})"
 
-def aggiorna_dispositivo_manutenzione(nome, indirizzo, in_manutenzione):
-    with get_db_cursor(commit=True) as cursor:
-        query = ("UPDATE monitor SET Maintenence = %s WHERE Nome = %s AND IP = %s")
-        cursor.execute(query, (in_manutenzione, nome, indirizzo))
-
 # Gestione sessione interattiva chat privata: garantisce la visualizzazione di soli <comando> / <azione>
 # Mappa: chat_id -> { "anchor_id": int, "cmd_id": int, "action_ids": list[int], "temp_ids": list[int] }
 _chat_interactions = {}
@@ -608,6 +597,34 @@ async def invia_file_testuale():
         ultimo_cambio_giorno = data_corrente
         save_last_log_date(ultimo_cambio_giorno)
 
+def formatta_contenuto_log(contenuto_file, intestazione=None):
+    """
+    Elabora e filtra le righe del file di log per la trasmissione Telegram.
+    Restituisce: (testo_formattato, numero_avvii, numero_servizi)
+    Se non ci sono eventi oltre ai contatori di avvio/servizio, testo_formattato è None.
+    """
+    numero_avvii = sum(1 for line in contenuto_file if "Avvio dello script" in line)
+    numero_servizi = sum(1 for line in contenuto_file if "Servizio avviato" in line)
+
+    righe_filtrate = [
+        line.strip() for line in contenuto_file
+        if not any(excl in line.lower() for excl in ["inizio giornata", "avvio dello script", "servizio avviato", "generazione esterna"])
+    ]
+
+    if not righe_filtrate:
+        return None, numero_avvii, numero_servizi
+
+    righe_da_inviare = []
+    if intestazione:
+        righe_da_inviare.append(intestazione)
+    if numero_servizi > 0:
+        righe_da_inviare.append(f"Servizio avviato : {numero_servizi}")
+    if numero_avvii > 1:
+        righe_da_inviare.append(f"Avvio dello script : {numero_avvii}")
+    righe_da_inviare.extend(righe_filtrate)
+
+    return '\n'.join(righe_da_inviare), numero_avvii, numero_servizi
+
 async def invia_contenuto_file(data_target=None, silent=False):
     """
     Invia il contenuto del file di log per una data specifica.
@@ -641,17 +658,10 @@ async def invia_contenuto_file(data_target=None, silent=False):
             timeout=10.0
         )
 
-        # Conta il numero di occorrenze di "Avvio dello script"
-        numero_avvii = sum(1 for line in contenuto_file if "Avvio dello script" in line)
-        numero_servizi = sum(1 for line in contenuto_file if "Servizio avviato" in line)
-
-        # Escludo le stringhe di inizio e fine giornata, "Avvio dello script" e "Generazione Esterna" se presenti (case-insensitive)
-        contenuto_da_inviare = [line.strip() for line in contenuto_file if not any(
-            excl in line.lower() for excl in ["inizio giornata", "avvio dello script", "servizio avviato", "generazione esterna"])]
-
         intestazione = f"📄 Report del {data_log}"
+        testo_formattato, numero_avvii, numero_servizi = formatta_contenuto_log(contenuto_file, intestazione=intestazione)
 
-        if not contenuto_da_inviare:
+        if not testo_formattato:
             print("Nessun evento da segnalare.")
             await invia_messaggio(f"{intestazione}\n✅ Nessun evento da segnalare.", config.chat_id)
             if numero_avvii > 1:
@@ -659,17 +669,8 @@ async def invia_contenuto_file(data_target=None, silent=False):
             if numero_servizi > 0:
                 await invia_messaggio(f"Servizio avviato: {numero_servizi}", config.chat_id)
         else:
-            if numero_avvii > 1:
-                messaggio_avvii = f"Avvio dello script : {numero_avvii}"
-                contenuto_da_inviare.insert(0, messaggio_avvii)
-            if numero_servizi > 0:
-                messaggio_servizio = f"Servizio avviato : {numero_servizi}"
-                contenuto_da_inviare.insert(0, messaggio_servizio)
-
-            contenuto_da_inviare.insert(0, intestazione)
-            contenuto_da_inviare_str = '\n'.join(contenuto_da_inviare)
-            print("Contenuto del file testuale del giorno precedente:", contenuto_da_inviare_str)
-            await invia_messaggi_divisi(contenuto_da_inviare_str, config.chat_id)
+            print("Contenuto del file testuale del giorno precedente:", testo_formattato)
+            await invia_messaggi_divisi(testo_formattato, config.chat_id)
 
         return True
     
@@ -680,15 +681,8 @@ async def invia_contenuto_file(data_target=None, silent=False):
         return False
 
 async def invia_log_corrente(chat_id):
-    data_corrente = datetime.now(pytz.timezone('Europe/Rome')).strftime('%Y-%m-%d')
-    
-    anno_corrente = datetime.now(pytz.timezone('Europe/Rome')).strftime('%Y')
-    mese_corrente = datetime.now(pytz.timezone('Europe/Rome')).strftime('%m')
-    
-    cartella_log = os.path.join(cartella_log_base, anno_corrente, mese_corrente)
-    nome_file = f"{cartella_log}/{data_corrente}.txt"
-    
     try:
+        nome_file = get_current_log_path()
         loop = asyncio.get_running_loop()
         # Use wait_for to prevent infinite hang if disk is in D-state
         contenuto_file = await asyncio.wait_for(
@@ -696,38 +690,20 @@ async def invia_log_corrente(chat_id):
             timeout=10.0
         )
         
-        # Conta il numero di occorrenze di "Avvio dello script"
-        numero_avvii = sum(1 for line in contenuto_file if "Avvio dello script" in line)
-        numero_servizi = sum(1 for line in contenuto_file if "Servizio avviato" in line)
+        testo_formattato, numero_avvii, numero_servizi = formatta_contenuto_log(contenuto_file)
 
-
-        # Escludo le stringhe di inizio e fine giornata e "Avvio dello script" se presenti (case-insensitive)
-        contenuto_da_inviare = [line.strip() for line in contenuto_file if not any(
-            excl in line.lower() for excl in ["inizio giornata", "avvio dello script", "servizio avviato"])]
-
-        if not contenuto_da_inviare:
+        if not testo_formattato:
             print("Nessun evento da segnalare.")
             await invia_messaggio_ui("✅ Nessun evento da segnalare.", chat_id)
-            # Conta il numero di occorrenze di "Avvio dello script"
-            numero_avvii = sum(1 for line in contenuto_file if "Avvio dello script" in line)
             if numero_avvii > 1:
                 await invia_messaggio_ui(f"Avvio dello script: {numero_avvii}", chat_id)
-            numero_servizi = sum(1 for line in contenuto_file if "Servizio avviato" in line)
             if numero_servizi > 0:
                 await invia_messaggio_ui(f"Servizio avviato: {numero_servizi}", chat_id)
         else:
-            if numero_avvii > 1:
-                messaggio_avvii = f"Avvio dello script : {numero_avvii}"
-                contenuto_da_inviare.insert(0, messaggio_avvii)
-            if numero_servizi > 0:
-                messaggio_serivzi = f"Servizio avviato : {numero_servizi}"
-                contenuto_da_inviare.insert(0, messaggio_serivzi)
-
-            contenuto_da_inviare = '\n'.join(contenuto_da_inviare)
-            print("Contenuto del file testuale del giorno corrente:", contenuto_da_inviare)
+            print("Contenuto del file testuale del giorno corrente:", testo_formattato)
             is_private = str(chat_id) != str(getattr(config, 'chat_id', ''))
             custom_kb = get_custom_keyboard() if is_private else None
-            ids = await invia_messaggi_divisi(contenuto_da_inviare, chat_id, reply_markup=custom_kb)
+            ids = await invia_messaggi_divisi(testo_formattato, chat_id, reply_markup=custom_kb)
             if is_private:
                 for mid in (ids or []):
                     registra_messaggio_azione(chat_id, mid)
@@ -752,7 +728,7 @@ async def avvia_manutenzione(update: Update, context: ContextTypes.DEFAULT_TYPE,
         scrivi_log(msg)
         await invia_messaggio(msg, config.chat_id)
 
-async def termina_manutenzione_logic():
+async def termina_manutenzione(update: Update = None, context: ContextTypes.DEFAULT_TYPE = None):
     global modalita_manutenzione, allarme_attivo, manutenzione_reason
     
     if modalita_manutenzione:
@@ -762,8 +738,7 @@ async def termina_manutenzione_logic():
         scrivi_log("Fine manutenzione globale")
         await invia_messaggio("✅ Fine manutenzione globale", config.chat_id)
 
-async def termina_manutenzione(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await termina_manutenzione_logic()
+termina_manutenzione_logic = termina_manutenzione
 
 async def manutenzione_silent_off(nome_dispositivo, indirizzo_ip):
     # Versione silenziosa di manutenzione per scadenza temporanea
@@ -866,39 +841,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         
 @richiede_autorizzazione
 async def mostra_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.message.chat_id if update.message else update.callback_query.message.chat_id
-    is_private = (update.effective_chat and update.effective_chat.type == "private") or (str(chat_id) != str(getattr(config, 'chat_id', '')))
-    cmd_id = update.message.message_id if update.message else None
-
-    if is_private and _chat_interactions.get(chat_id, {}).get("cmd_id") != cmd_id:
-        await pulisci_interazione_precedente(chat_id, context)
-        if chat_id not in _chat_interactions:
-            _chat_interactions[chat_id] = {"anchor_id": None, "cmd_id": None, "action_ids": [], "temp_ids": []}
-        _chat_interactions[chat_id]["cmd_id"] = cmd_id
-    await invia_messaggio_ui("Menu Comandi:", chat_id, reply_markup=get_keyboard())
-
-def get_keyboard():
-    button_list_row1 = [
-        InlineKeyboardButton("🔧 Inizio Manutenzione", callback_data='inizio_manutenzione'),
-        InlineKeyboardButton("✅ Fine Manutenzione", callback_data='fine_manutenzione')
-    ]
-    button_list_row2 = [
-        InlineKeyboardButton("📈 Stato Connessioni", callback_data='stato_connessioni'),
-        InlineKeyboardButton("📝 Log Giornaliero", callback_data='log_giornaliero')
-    ]
-    button_list_row3 = [
-        InlineKeyboardButton("🔧 Manutenzione", callback_data='manutenzione'),
-        InlineKeyboardButton("⚙️ Aggiungi Dispositivo", callback_data='aggiungi_dispositivo_callback')
-    ]
-    button_list_row4 = [
-        InlineKeyboardButton("🔧 Modifica Dispositivo", callback_data='modifica_dispositivo'),
-        InlineKeyboardButton("⚙️ Rimuovi Dispositivo", callback_data='rimuovi_dispositivo')
-    ]
-    button_list_row5 = [
-        InlineKeyboardButton("🖥️ System Advance", callback_data='system_advance')
-    ]
-    return InlineKeyboardMarkup([button_list_row1, button_list_row2, button_list_row3, button_list_row4, button_list_row5])
-
+    await start(update, context)
 
 def get_custom_keyboard():
     button_list = [
@@ -1848,22 +1791,6 @@ async def gestisci_azione(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await invia_messaggio_ui(f"⚠️ Connessione fallita con {nuovo_nome} ({nuovo_indirizzo_ip}). Vuoi aggiornare il database in stato di manutenzione?", chat_id, reply_markup=reply_markup, is_temp=True)
                 return
 
-    elif azione == 'elimina_dispositivo':
-        nome_dispositivo = context.user_data.get('nome_dispositivo')
-        indirizzo_ip = context.user_data.get('indirizzo_ip')
-
-        # Elimina il dispositivo dal database
-        with get_db_cursor(commit=True) as cursor:
-            query = ("DELETE FROM monitor WHERE Nome = %s AND IP = %s")
-            cursor.execute(query, (nome_dispositivo, indirizzo_ip))
-
-        scrivi_log(f"Eliminato Dispositivo : {nome_dispositivo} - {indirizzo_ip}")
-        await pulisci_messaggi_temporanei(chat_id, context)
-        await pulisci_messaggi_azione(chat_id, context)
-        await invia_messaggio_ui(f"✅ Dispositivo {nome_dispositivo} ({indirizzo_ip}) eliminato con successo!", chat_id)
-
-        context.user_data['azione'] = None
-
     if 'system_advance' in context.user_data:
         fase = context.user_data['system_advance']['fase']
         if fase == 'username':
@@ -2284,14 +2211,6 @@ async def modifica_dispositivo(update: Update, context: ContextTypes.DEFAULT_TYP
             pass
 
     await invia_messaggio_ui(messaggio, chat_id, reply_markup=keyboard, parse_mode="HTML")
-
-async def aggiorna_nome_dispositivo(nome_vecchio, nome_nuovo, indirizzo_ip):
-    with get_db_cursor(commit=True) as cursor:
-        query = ("UPDATE monitor SET Nome = %s WHERE Nome = %s AND IP = %s")
-        cursor.execute(query, (nome_nuovo, nome_vecchio, indirizzo_ip))
-
-    scrivi_log(f"Modificato Dispositivo : {nome_vecchio} - {indirizzo_ip} -> {nome_nuovo} - {indirizzo_ip}")
-    await invia_messaggio(f"Dispositivo {nome_vecchio} ({indirizzo_ip}) aggiornato con successo!", config.chat_id)
 
 async def monitoraggio():
     global allarme_attivo, manutenzione_programmata_scadenza, dispositivi_manutenzione_scadenza, modalita_manutenzione, report_pending_date, manutenzione_reason, last_monitor_heartbeat

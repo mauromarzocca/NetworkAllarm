@@ -16,8 +16,7 @@ STATO_DIR = os.path.join(SCRIPT_DIR, "stato")
 STATO_FILE = os.path.join(STATO_DIR, ".ultimo_nodo")
 
 def get_nodo():
-    hostname = socket.gethostname()
-    return config.NODE_ALIASES.get(hostname, f"HOST_SCONOSCIUTO({hostname})")
+    return utils.get_nodo_corrente()
 
 def leggi_ultimo_nodo():
     # Crea la cartella se non esiste (utile al primo avvio)
