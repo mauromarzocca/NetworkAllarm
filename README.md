@@ -1,6 +1,6 @@
 # NetworkAllarm
 
-Versione : 11.0.0-beta7
+Versione : 11.0.0-beta8
 
 ![logo](/img/logo.png)
 
@@ -350,6 +350,9 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
   - **Deduplicazione Log con `formatta_contenuto_log`:** Unificata la logica di parsing, filtraggio regex e conteggio avvii tra `invia_log_corrente` e `invia_contenuto_file`, eliminando duplicazioni massive e impiegando `get_current_log_path()`.
   - **Centralizzazione Risoluzione Nodo in Utils:** Migrata `get_nodo_corrente()` in `utils.py` con lookup uniforme su `config.NODE_ALIASES` riutilizzato sia da `main.py` che da `notify_switch.py`.
   - **Unificazione Manutenzione:** Unificate `termina_manutenzione_logic` e `termina_manutenzione` ed eliminati i wrapper ridondanti.
+- Versione 11.0.0-beta8 : Dicitura Aggiornamento Dettagliata & Tracciamento nei Log:
+  - **Dicitura Aggiornamento Estesa con Versione:** Notifica post-aggiornamento formattata come `Aggiornamento su Nodo <nodo> - Versione <versione>`.
+  - **Tracciamento Integrale a Log:** Registrazione a log contestuale (`scrivi_log`) della nuova versione all'avvio e durante il rilevamento periodico di nuove release da GitHub.
 
 ---
 

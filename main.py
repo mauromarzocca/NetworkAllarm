@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-version = "11.0.0-beta7"
+version = "11.0.0-beta8"
 
 # Timestamp per health check dinamico del loop di monitoraggio
 last_monitor_heartbeat = time.time()
@@ -2259,6 +2259,7 @@ async def monitoraggio():
                         executor, check_new_release, version
                     )
                     if is_new and latest_remote != last_notified_remote_version:
+                        scrivi_log(f"Rilevata nuova versione: {latest_remote} (versione attuale: {version})")
                         await invia_messaggio(
                             f"⚠️ Nuova versione disponibile: {latest_remote}\nVersione attuale: {version}",
                             config.chat_id
@@ -2459,7 +2460,7 @@ def main():
     flag_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stato", ".post_update")
     if os.path.exists(flag_path):
         nodo = get_nodo_corrente()
-        msg = f"Aggiornamento su Nodo {nodo}"
+        msg = f"Aggiornamento su Nodo {nodo} - Versione {version}"
         scrivi_log(msg)
         invia_messaggio_sync(msg, config.chat_id)
         try:
