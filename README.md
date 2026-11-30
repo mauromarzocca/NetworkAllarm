@@ -1,6 +1,6 @@
 # NetworkAllarm
 
-Versione : 11.0.0-beta8
+Versione : 11.0.0-beta9
 
 ![logo](/img/logo.png)
 
@@ -353,6 +353,11 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
 - Versione 11.0.0-beta8 : Dicitura Aggiornamento Dettagliata & Tracciamento nei Log:
   - **Dicitura Aggiornamento Estesa con Versione:** Notifica post-aggiornamento formattata come `Aggiornamento su Nodo <nodo> - Versione <versione>`.
   - **Tracciamento Integrale a Log:** Registrazione a log contestuale (`scrivi_log`) della nuova versione all'avvio e durante il rilevamento periodico di nuove release da GitHub.
+- Versione 11.0.0-beta9 : Architettura Datacenter & Topologia Gerarchica a 2 Livelli (Padre-Figlio):
+  - **Topologia Gerarchica Padre-Figlio (`parent_ip`):** Relazione a 2 livelli tra host padre (Datacenter / Hypervisor) e sotto-dispositivi (VM / Container) con gestione automatica e retrocompatibilità totale.
+  - **Silenziamento & Grace Period:** Silenziamento automatico dei sotto-dispositivi in caso di caduta del padre per evitare alert storm; grace period (buffer di avvio configurabile, default 180s) alla ripartenza dell'host padre.
+  - **Manutenzione Ereditaria:** Ereditarietà dinamica dello stato di manutenzione dell'host padre mantenendo la piena autonomia delle singole macchine.
+  - **UI Telegram con Gestione Scheda Host & Albero:** Visualizzazione ad albero indentata in `Stato Connessioni` e pulsanti contestuali dinamici (`🔗 Associa a Padre`, `🔓 Dissocia da Padre`, `🔄 Cambia Padre`) con modifica in-place.
 
 ---
 

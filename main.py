@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-version = "11.0.0-beta8"
+version = "11.0.0-beta9"
 
 # Timestamp per health check dinamico del loop di monitoraggio
 last_monitor_heartbeat = time.time()
@@ -186,6 +186,23 @@ def get_device_name_by_ip(ip):
     except Exception:
         return ip
 
+def get_device_parent_ip(ip):
+    try:
+        with get_db_cursor() as cursor:
+            cursor.execute("SELECT parent_ip FROM monitor WHERE IP = %s", (ip,))
+            row = cursor.fetchone()
+            return row[0] if row and row[0] else None
+    except Exception:
+        return None
+
+def get_device_children(parent_ip):
+    try:
+        with get_db_cursor() as cursor:
+            cursor.execute("SELECT Nome, IP FROM monitor WHERE parent_ip = %s", (parent_ip,))
+            return cursor.fetchall()
+    except Exception:
+        return []
+
 def import_addresses(cursor):
     # Importa gli indirizzi dalla lista indirizzi_ping nella tabella monitor.
     # Se un record esiste già, aggiorna il nome e l'indirizzo IP.
@@ -228,7 +245,8 @@ def create_database_and_table():
                 Nome VARCHAR(255) NOT NULL,
                 IP VARCHAR(255) NOT NULL UNIQUE,
                 Maintenence BOOLEAN DEFAULT FALSE,
-                Invisibile BOOLEAN DEFAULT FALSE
+                Invisibile BOOLEAN DEFAULT FALSE,
+                parent_ip VARCHAR(255) NULL DEFAULT NULL
             ) AUTO_INCREMENT=1;
             '''
             cursor.execute(create_table_query)
@@ -238,6 +256,10 @@ def create_database_and_table():
                 pass
             try:
                 cursor.execute("ALTER TABLE monitor ADD COLUMN Invisibile BOOLEAN DEFAULT FALSE;")
+            except Exception:
+                pass
+            try:
+                cursor.execute("ALTER TABLE monitor ADD COLUMN parent_ip VARCHAR(255) NULL DEFAULT NULL;")
             except Exception:
                 pass
             import_addresses(cursor)
@@ -522,10 +544,20 @@ async def controlla_connessione(indirizzo, skip_maintenance_check=False):
         def check_maintenance():
             try:
                 with get_db_cursor() as cursor:
-                    query = ("SELECT Maintenence FROM monitor WHERE IP = %s")
+                    query = ("SELECT Maintenence, parent_ip FROM monitor WHERE IP = %s")
                     cursor.execute(query, (indirizzo,))
-                    stato_manutenzione = cursor.fetchone()
-                    return stato_manutenzione and stato_manutenzione[0]
+                    row = cursor.fetchone()
+                    if not row:
+                        return False
+                    maint, parent_ip = row[0], row[1]
+                    if maint:
+                        return True
+                    if parent_ip:
+                        cursor.execute("SELECT Maintenence FROM monitor WHERE IP = %s", (parent_ip,))
+                        p_row = cursor.fetchone()
+                        if p_row and p_row[0]:
+                            return True
+                    return False
             except Exception as e:
                 print(f"Errore verifica manutenzione: {e}")
                 return False
@@ -1030,12 +1062,138 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif query.data.startswith("modifica:") or (query.data.startswith("modifica_") and not query.data.startswith("modifica_dispositivo")):
         indirizzo_ip = query.data.split(":", 1)[1] if ":" in query.data else query.data.rsplit("_", 1)[1]
         nome_dispositivo = get_device_name_by_ip(indirizzo_ip)
+        parent_ip = get_device_parent_ip(indirizzo_ip)
+        parent_nome = get_device_name_by_ip(parent_ip) if parent_ip else None
 
-        # Richiedi i nuovi dati del dispositivo come input temporaneo
-        await invia_messaggio_ui("Inserisci il nuovo nome del dispositivo (oppure premi ❌ Annulla):", chat_id, reply_markup=get_annulla_keyboard(), is_temp=True)
-        context.user_data['azione'] = 'modifica_nome'
+        info_ruolo = f"🔗 <b>Host Padre:</b> {parent_nome} (<code>{parent_ip}</code>)" if parent_ip else "🔗 <b>Ruolo:</b> Host Autonomo"
+        msg_text = f"⚙️ <b>Gestione Host: {nome_dispositivo}</b>\nIP: <code>{indirizzo_ip}</code>\n{info_ruolo}\n\nSeleziona l'azione desiderata:"
+
+        keyboard = [
+            [InlineKeyboardButton("✏️ Modifica Nome", callback_data=f"mod_nome:{indirizzo_ip}"),
+             InlineKeyboardButton("🌐 Modifica IP", callback_data=f"mod_ip:{indirizzo_ip}")]
+        ]
+
+        if parent_ip:
+            keyboard.append([
+                InlineKeyboardButton(f"🔓 Dissocia da Padre", callback_data=f"dissocia_padre:{indirizzo_ip}"),
+                InlineKeyboardButton("🔄 Cambia Padre", callback_data=f"associa_padre:{indirizzo_ip}")
+            ])
+        else:
+            keyboard.append([
+                InlineKeyboardButton("🔗 Associa a Padre", callback_data=f"associa_padre:{indirizzo_ip}")
+            ])
+
+        keyboard.append([InlineKeyboardButton("⬅️ Torna alla Lista", callback_data='modifica_dispositivo')])
+        reply_markup = InlineKeyboardMarkup(keyboard)
+
+        if query and query.message:
+            try:
+                await query.edit_message_text(msg_text, reply_markup=reply_markup, parse_mode="HTML")
+            except Exception:
+                await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup, parse_mode="HTML")
+        else:
+            await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup, parse_mode="HTML")
+
+    elif query.data.startswith("mod_nome:"):
+        indirizzo_ip = query.data.split(":", 1)[1]
+        nome_dispositivo = get_device_name_by_ip(indirizzo_ip)
+        await invia_messaggio_ui(
+            f"Inserisci il nuovo nome per <b>{nome_dispositivo}</b> ({indirizzo_ip}) (oppure premi ❌ Annulla):",
+            chat_id,
+            reply_markup=get_annulla_keyboard(),
+            parse_mode="HTML",
+            is_temp=True
+        )
+        context.user_data['azione'] = 'modifica_nome_solo'
         context.user_data['nome_dispositivo'] = nome_dispositivo
         context.user_data['indirizzo_ip'] = indirizzo_ip
+
+    elif query.data.startswith("mod_ip:"):
+        indirizzo_ip = query.data.split(":", 1)[1]
+        nome_dispositivo = get_device_name_by_ip(indirizzo_ip)
+        await invia_messaggio_ui(
+            f"Inserisci il nuovo indirizzo IP o hostname per <b>{nome_dispositivo}</b> (attuale: <code>{indirizzo_ip}</code>):",
+            chat_id,
+            reply_markup=get_annulla_keyboard(),
+            parse_mode="HTML",
+            is_temp=True
+        )
+        context.user_data['azione'] = 'modifica_ip_diretta'
+        context.user_data['nome_dispositivo'] = nome_dispositivo
+        context.user_data['indirizzo_ip'] = indirizzo_ip
+
+    elif query.data.startswith("dissocia_padre:"):
+        indirizzo_ip = query.data.split(":", 1)[1]
+        nome_dispositivo = get_device_name_by_ip(indirizzo_ip)
+        with get_db_cursor(commit=True) as cursor:
+            cursor.execute("UPDATE monitor SET parent_ip = NULL WHERE IP = %s", (indirizzo_ip,))
+        scrivi_log(f"Dissociato da Padre: {nome_dispositivo} ({indirizzo_ip})")
+        await query.answer("🔓 Dispositivo dissociato con successo! Ora è autonomo.", show_alert=False)
+
+        info_ruolo = "🔗 <b>Ruolo:</b> Host Autonomo"
+        msg_text = f"⚙️ <b>Gestione Host: {nome_dispositivo}</b>\nIP: <code>{indirizzo_ip}</code>\n{info_ruolo}\n\nSeleziona l'azione desiderata:"
+        keyboard = [
+            [InlineKeyboardButton("✏️ Modifica Nome", callback_data=f"mod_nome:{indirizzo_ip}"),
+             InlineKeyboardButton("🌐 Modifica IP", callback_data=f"mod_ip:{indirizzo_ip}")],
+            [InlineKeyboardButton("🔗 Associa a Padre", callback_data=f"associa_padre:{indirizzo_ip}")],
+            [InlineKeyboardButton("⬅️ Torna alla Lista", callback_data='modifica_dispositivo')]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        try:
+            await query.edit_message_text(msg_text, reply_markup=reply_markup, parse_mode="HTML")
+        except Exception:
+            pass
+
+    elif query.data.startswith("associa_padre:"):
+        indirizzo_ip = query.data.split(":", 1)[1]
+        nome_dispositivo = get_device_name_by_ip(indirizzo_ip)
+        with get_db_cursor() as cursor:
+            cursor.execute("SELECT Nome, IP FROM monitor WHERE IP != %s AND (parent_ip IS NULL OR parent_ip = '')", (indirizzo_ip,))
+            candidati = cursor.fetchall()
+
+        if not candidati:
+            await query.answer("⚠️ Nessun altro host autonomo disponibile da usare come Padre.", show_alert=True)
+            return
+
+        pulsanti = []
+        for c_nome, c_ip in candidati:
+            pulsanti.append(InlineKeyboardButton(f"🏢 {c_nome}", callback_data=f"set_padre:{indirizzo_ip}:{c_ip}"))
+        righe = [pulsanti[i:i+2] for i in range(0, len(pulsanti), 2)]
+        righe.append([InlineKeyboardButton("⬅️ Annulla", callback_data=f"modifica:{indirizzo_ip}")])
+        keyboard = InlineKeyboardMarkup(righe)
+        msg_text = f"🔗 <b>Associa a Padre</b>\n\nSeleziona l'Host Padre per <b>{nome_dispositivo}</b> (<code>{indirizzo_ip}</code>):"
+        try:
+            await query.edit_message_text(msg_text, reply_markup=keyboard, parse_mode="HTML")
+        except Exception:
+            await invia_messaggio_ui(msg_text, chat_id, reply_markup=keyboard, parse_mode="HTML")
+
+    elif query.data.startswith("set_padre:"):
+        parts = query.data.split(":")
+        child_ip = parts[1]
+        parent_ip = parts[2]
+        child_name = get_device_name_by_ip(child_ip)
+        parent_name = get_device_name_by_ip(parent_ip)
+
+        with get_db_cursor(commit=True) as cursor:
+            cursor.execute("UPDATE monitor SET parent_ip = %s WHERE IP = %s", (parent_ip, child_ip))
+
+        scrivi_log(f"Associato Dispositivo a Padre : {child_name} ({child_ip}) -> {parent_name} ({parent_ip})")
+        await query.answer(f"✅ Associato a {parent_name}!", show_alert=False)
+
+        info_ruolo = f"🔗 <b>Host Padre:</b> {parent_name} (<code>{parent_ip}</code>)"
+        msg_text = f"⚙️ <b>Gestione Host: {child_name}</b>\nIP: <code>{child_ip}</code>\n{info_ruolo}\n\nSeleziona l'azione desiderata:"
+        keyboard = [
+            [InlineKeyboardButton("✏️ Modifica Nome", callback_data=f"mod_nome:{child_ip}"),
+             InlineKeyboardButton("🌐 Modifica IP", callback_data=f"mod_ip:{child_ip}")],
+            [InlineKeyboardButton(f"🔓 Dissocia da Padre", callback_data=f"dissocia_padre:{child_ip}"),
+             InlineKeyboardButton("🔄 Cambia Padre", callback_data=f"associa_padre:{child_ip}")],
+            [InlineKeyboardButton("⬅️ Torna alla Lista", callback_data='modifica_dispositivo')]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        try:
+            await query.edit_message_text(msg_text, reply_markup=reply_markup, parse_mode="HTML")
+        except Exception:
+            pass
     elif query.data == 'manutenzione_dispositivo':
         await gestisci_manutenzione(update, context)
     elif query.data == 'manutenzione':
@@ -1550,7 +1708,7 @@ async def verifica_stato_connessioni(update: Update, context: ContextTypes.DEFAU
     global modalita_manutenzione, manutenzione_programmata_scadenza, dispositivi_manutenzione_scadenza, manutenzione_reason
     stati_connessioni = []
     with get_db_cursor() as cursor:
-        query = ("SELECT Nome, IP, Maintenence, Invisibile FROM monitor")
+        query = ("SELECT Nome, IP, Maintenence, Invisibile, parent_ip FROM monitor")
         cursor.execute(query)
         dispositivi = cursor.fetchall()
 
@@ -1562,32 +1720,70 @@ async def verifica_stato_connessioni(update: Update, context: ContextTypes.DEFAU
             header += f"\n⏳ {format_tempo_residuo(manutenzione_programmata_scadenza)}"
         stati_connessioni.append(header + "\n")
 
+    # Mappa dei dispositivi per IP
+    dev_map = {}
     for item in dispositivi:
-        nome_dispositivo = item[0]
-        indirizzo_ip = item[1]
-        stato_manutenzione = item[2]
-        is_invisibile = item[3] if len(item) > 3 else False
+        nome = item[0]
+        ip = item[1]
+        maint = item[2]
+        invis = item[3] if len(item) > 3 else False
+        parent_ip = item[4] if len(item) > 4 and item[4] else None
+        dev_map[ip] = {
+            'nome': nome,
+            'ip': ip,
+            'maint': maint,
+            'invis': invis,
+            'parent_ip': parent_ip,
+            'status_str': ""
+        }
 
-        if is_invisibile:
-            stati_connessioni.append(f"{nome_dispositivo} - {indirizzo_ip} : 👻 Invisibile (Solo System Advance)")
-        elif modalita_manutenzione or stato_manutenzione:
-            scadenza_indiv = dispositivi_manutenzione_scadenza.get(indirizzo_ip)
-            tempo_extra = ""
-            if scadenza_indiv:
-                tempo_extra = f" ({format_tempo_residuo(scadenza_indiv)})"
+    # Calcolo stato per ciascun dispositivo
+    for ip, dev in dev_map.items():
+        if dev['invis']:
+            dev['status_str'] = "👻 Invisibile (Solo System Advance)"
+            continue
 
-            stato_desc = f"Manutenzione{tempo_extra}"
-            if modalita_manutenzione and stato_manutenzione:
+        parent_ip = dev['parent_ip']
+        parent_dev = dev_map.get(parent_ip) if parent_ip else None
+        parent_maint = parent_dev and parent_dev['maint']
+
+        if modalita_manutenzione or dev['maint'] or parent_maint:
+            scadenza_indiv = dispositivi_manutenzione_scadenza.get(ip)
+            tempo_extra = f" ({format_tempo_residuo(scadenza_indiv)})" if scadenza_indiv else ""
+            if modalita_manutenzione and dev['maint']:
                 stato_desc = f"Manutenzione (Globale + Singola){tempo_extra}"
             elif modalita_manutenzione:
-                stato_desc = f"Manutenzione (Globale)"
-
-            stati_connessioni.append(f"{nome_dispositivo} - {indirizzo_ip} : {stato_desc}")
+                stato_desc = "Manutenzione (Globale)"
+            elif parent_maint:
+                p_nome = parent_dev['nome'] if parent_dev else 'Padre'
+                stato_desc = f"Manutenzione (Ereditata da {p_nome})"
+            else:
+                stato_desc = f"Manutenzione{tempo_extra}"
+            dev['status_str'] = stato_desc
         else:
-            print(f"Verifica connessione per {nome_dispositivo} ({indirizzo_ip})")
-            # Usa await qui perché controlla_connessione è ora asincrona
-            stato = "Online" if await controlla_connessione(indirizzo_ip) else "Offline"
-            stati_connessioni.append(f"{nome_dispositivo} - {indirizzo_ip} : {stato}")
+            print(f"Verifica connessione per {dev['nome']} ({ip})")
+            is_online = await controlla_connessione(ip, skip_maintenance_check=True)
+            dev['status_str'] = "Online" if is_online else "Offline"
+
+    # Raggruppa in Padri e Figli per rendering ad albero
+    padri = [dev for dev in dev_map.values() if not dev['parent_ip'] or dev['parent_ip'] not in dev_map]
+    children_by_parent = {}
+    for dev in dev_map.values():
+        if dev['parent_ip'] and dev['parent_ip'] in dev_map:
+            children_by_parent.setdefault(dev['parent_ip'], []).append(dev)
+
+    for padre in padri:
+        figli = children_by_parent.get(padre['ip'], [])
+        if figli:
+            icon_padre = "🏢"
+            stati_connessioni.append(f"{icon_padre} <b>{padre['nome']}</b> ({padre['ip']}) : {padre['status_str']}")
+            for idx, f in enumerate(figli):
+                branch = "└── " if idx == len(figli) - 1 else "├── "
+                c_icon = "📦 " if any(k in f['nome'].lower() for k in ["ct", "container", "lxc", "docker"]) else "💻 "
+                stati_connessioni.append(f"   {branch}{c_icon}<b>{f['nome']}</b> ({f['ip']}) : {f['status_str']}")
+        else:
+            icon_host = "🖥️"
+            stati_connessioni.append(f"{icon_host} {padre['nome']} ({padre['ip']}) : {padre['status_str']}")
 
     messaggio = "\n".join(stati_connessioni)
     await invia_messaggio_ui(messaggio, update.effective_chat.id, parse_mode="HTML")
@@ -1769,6 +1965,7 @@ async def gestisci_azione(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if await controlla_connessione(nuovo_indirizzo_ip):
                 stato_manutenzione = False
                 with get_db_cursor(commit=True) as cursor:
+                    cursor.execute("UPDATE monitor SET parent_ip = %s WHERE parent_ip = %s", (nuovo_indirizzo_ip, vecchio_indirizzo_ip))
                     query = ("UPDATE monitor SET Nome = %s, IP = %s, Maintenence = %s WHERE Nome = %s AND IP = %s")
                     cursor.execute(query, (nuovo_nome, nuovo_indirizzo_ip, stato_manutenzione, vecchio_nome, vecchio_indirizzo_ip))
 
@@ -1790,6 +1987,58 @@ async def gestisci_azione(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 reply_markup = InlineKeyboardMarkup(keyboard)
                 await invia_messaggio_ui(f"⚠️ Connessione fallita con {nuovo_nome} ({nuovo_indirizzo_ip}). Vuoi aggiornare il database in stato di manutenzione?", chat_id, reply_markup=reply_markup, is_temp=True)
                 return
+
+    elif azione == 'modifica_nome_solo':
+        nuovo_nome = update.message.text.strip()
+        vecchio_nome = context.user_data.get('nome_dispositivo')
+        indirizzo_ip = context.user_data.get('indirizzo_ip')
+
+        with get_db_cursor(commit=True) as cursor:
+            cursor.execute("UPDATE monitor SET Nome = %s WHERE IP = %s", (nuovo_nome, indirizzo_ip))
+
+        scrivi_log(f"Modificato Nome Dispositivo : {vecchio_nome} -> {nuovo_nome} ({indirizzo_ip})")
+        await pulisci_messaggi_temporanei(chat_id, context)
+        await pulisci_messaggi_azione(chat_id, context)
+        await invia_messaggio_ui(f"✅ Dispositivo aggiornato con successo: <b>{nuovo_nome}</b> ({indirizzo_ip})!", chat_id, reply_markup=get_gestione_dispositivo_keyboard(), parse_mode="HTML")
+
+        context.user_data['nome_dispositivo'] = nuovo_nome
+        context.user_data['azione'] = None
+        return
+
+    elif azione == 'modifica_ip_diretta':
+        nuovo_indirizzo_ip = update.message.text.strip()
+        nome_dispositivo = context.user_data.get('nome_dispositivo')
+        vecchio_indirizzo_ip = context.user_data.get('indirizzo_ip')
+
+        if not is_valid_ip_or_host(nuovo_indirizzo_ip):
+            await invia_messaggio_ui("⚠️ Indirizzo IP o Hostname non valido. Riprova (oppure premi ❌ Annulla):", chat_id, reply_markup=get_annulla_keyboard(), is_temp=True)
+            return
+
+        if nuovo_indirizzo_ip == vecchio_indirizzo_ip:
+            await pulisci_messaggi_temporanei(chat_id, context)
+            await pulisci_messaggi_azione(chat_id, context)
+            await invia_messaggio_ui(f"ℹ️ L'indirizzo IP inserito è invariato ({nuovo_indirizzo_ip}).", chat_id, reply_markup=get_gestione_dispositivo_keyboard())
+            context.user_data['azione'] = None
+            return
+
+        with get_db_cursor() as cursor:
+            cursor.execute("SELECT Nome FROM monitor WHERE IP = %s", (nuovo_indirizzo_ip,))
+            if cursor.fetchone():
+                await invia_messaggio_ui(f"⚠️ Un dispositivo con indirizzo IP {nuovo_indirizzo_ip} è già presente nel database. Riprova con un altro:", chat_id, reply_markup=get_annulla_keyboard(), is_temp=True)
+                return
+
+        with get_db_cursor(commit=True) as cursor:
+            cursor.execute("UPDATE monitor SET parent_ip = %s WHERE parent_ip = %s", (nuovo_indirizzo_ip, vecchio_indirizzo_ip))
+            cursor.execute("UPDATE monitor SET IP = %s WHERE IP = %s", (nuovo_indirizzo_ip, vecchio_indirizzo_ip))
+
+        scrivi_log(f"Modificato IP Dispositivo : {nome_dispositivo} ({vecchio_indirizzo_ip} -> {nuovo_indirizzo_ip})")
+        await pulisci_messaggi_temporanei(chat_id, context)
+        await pulisci_messaggi_azione(chat_id, context)
+        await invia_messaggio_ui(f"✅ Indirizzo IP per <b>{nome_dispositivo}</b> aggiornato in <code>{nuovo_indirizzo_ip}</code>!", chat_id, reply_markup=get_gestione_dispositivo_keyboard(), parse_mode="HTML")
+
+        context.user_data['indirizzo_ip'] = nuovo_indirizzo_ip
+        context.user_data['azione'] = None
+        return
 
     if 'system_advance' in context.user_data:
         fase = context.user_data['system_advance']['fase']
@@ -2165,6 +2414,7 @@ async def rimuovi_dispositivo(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 async def cancella_dispositivo_async(nome_dispositivo, indirizzo_ip):
     with get_db_cursor(commit=True) as cursor:
+        cursor.execute("UPDATE monitor SET parent_ip = NULL WHERE parent_ip = %s", (indirizzo_ip,))
         query = ("DELETE FROM monitor WHERE Nome = %s AND IP = %s")
         cursor.execute(query, (nome_dispositivo, indirizzo_ip))
 
@@ -2219,6 +2469,7 @@ async def monitoraggio():
     consecutive_failures = {}
     consecutive_successes = {}
     ultima_notifica = {}  # Dizionario per tenere traccia dell'ultimo momento in cui è stata inviata una notifica
+    parent_recovery_times = {}  # Mappa parent_ip -> timestamp per grace period di avvio
 
     # Variabili per controllo aggiornamenti
     next_update_check = datetime.now()
@@ -2232,6 +2483,7 @@ async def monitoraggio():
             offline_threshold = getattr(config, 'OFFLINE_THRESHOLD', 5)
             online_threshold = getattr(config, 'ONLINE_THRESHOLD', 3)
             tempo_notifica_dispositivo = getattr(config, 'TEMPO_NOTIFICA_DISPOSITIVO', 1800)  # 30 minuti
+            parent_recovery_grace_period = getattr(config, 'PARENT_RECOVERY_GRACE_PERIOD', 180)  # 3 minuti (boot grace period)
 
             # Sincronizzazione stato manutenzione da file (per modifiche esterne/Ansible)
             ext_global_expiry, ext_indiv_expiries, ext_global_manual, ext_reason = load_maintenance_data()
@@ -2299,7 +2551,7 @@ async def monitoraggio():
 
                 try:
                     with get_db_cursor() as cursor:
-                        query = ("SELECT Nome, IP, Maintenence, Invisibile FROM monitor")
+                        query = ("SELECT Nome, IP, Maintenence, Invisibile, parent_ip FROM monitor")
                         cursor.execute(query)
                         dispositivi = cursor.fetchall()
                 except mysql.connector.Error as err:
@@ -2321,18 +2573,58 @@ async def monitoraggio():
                     await asyncio.sleep(check_interval)
                     continue
 
-                for item in dispositivi:
+                # Mappa veloce per verifica padre e figli
+                dispositivi_dict = {}
+                children_by_parent = {}
+                for d in dispositivi:
+                    d_ip = d[1]
+                    p_ip = d[4] if len(d) > 4 and d[4] else None
+                    dispositivi_dict[d_ip] = {
+                        'nome': d[0],
+                        'ip': d_ip,
+                        'maint': d[2],
+                        'invis': d[3] if len(d) > 3 else False,
+                        'parent_ip': p_ip
+                    }
+                    if p_ip:
+                        children_by_parent.setdefault(p_ip, []).append(d_ip)
+
+                # Ordiniamo i dispositivi in modo da scansionare prima i Padri e poi i Figli
+                dispositivi_ordinati = sorted(dispositivi, key=lambda x: 1 if (len(x) > 4 and x[4]) else 0)
+
+                for item in dispositivi_ordinati:
                     nome_dispositivo = item[0]
                     indirizzo_ip = item[1]
                     in_manutenzione_singola = item[2]
                     is_invisibile = item[3] if len(item) > 3 else False
+                    parent_ip = item[4] if len(item) > 4 and item[4] else None
 
                     last_monitor_heartbeat = time.time()
+
+                    # 1. Manutenzione ereditata da Padre
+                    parent_data = dispositivi_dict.get(parent_ip) if parent_ip else None
+                    if parent_data and parent_data['maint']:
+                        in_manutenzione_singola = True
+
                     if in_manutenzione_singola or is_invisibile:
-                        # Se il dispositivo è in manutenzione singola o invisibile, azzeriamo i contatori transitori
                         consecutive_failures[indirizzo_ip] = 0
                         consecutive_successes[indirizzo_ip] = 0
                         continue
+
+                    # 2. Silenziamento se il Padre è confermato OFFLINE
+                    if parent_ip and stato_precedente_connessioni.get(parent_ip) is False:
+                        consecutive_failures[indirizzo_ip] = 0
+                        consecutive_successes[indirizzo_ip] = 0
+                        continue
+
+                    # 3. Grace Period al riavvio del Padre
+                    in_grace_period = False
+                    if parent_ip and parent_ip in parent_recovery_times:
+                        elapsed = time.time() - parent_recovery_times[parent_ip]
+                        if elapsed < parent_recovery_grace_period:
+                            in_grace_period = True
+                        else:
+                            parent_recovery_times.pop(parent_ip, None)
 
                     dispositivi_monitorati += 1
 
@@ -2347,6 +2639,10 @@ async def monitoraggio():
                             # Era confermato offline: verifichiamo la soglia di stabilità per tornare online
                             if consecutive_successes[indirizzo_ip] >= online_threshold:
                                 stato_precedente_connessioni[indirizzo_ip] = True
+                                # Se questo dispositivo è un padre, registra il timestamp di ripristino per il grace period dei figli
+                                if indirizzo_ip in children_by_parent:
+                                    parent_recovery_times[indirizzo_ip] = time.time()
+
                                 await invia_messaggio(
                                     f"✅ La connessione è ripristinata : {nome_dispositivo} ({indirizzo_ip}). ",
                                     config.chat_id
@@ -2358,23 +2654,30 @@ async def monitoraggio():
                             stato_precedente_connessioni[indirizzo_ip] = True
 
                     else:
+                        # Se la sotto-VM fallisce ma il padre è ripartito da poco, concedi il tempo di boot (grace period)
+                        if in_grace_period:
+                            consecutive_failures[indirizzo_ip] = 0
+                            consecutive_successes[indirizzo_ip] = 0
+                            continue
+
                         consecutive_failures[indirizzo_ip] = consecutive_failures.get(indirizzo_ip, 0) + 1
                         consecutive_successes[indirizzo_ip] = 0
 
                         if stato_precedente is not False:
-                            # Era online (oppure primo avvio None): verifichiamo la soglia offline_threshold
                             if consecutive_failures[indirizzo_ip] >= offline_threshold:
                                 stato_precedente_connessioni[indirizzo_ip] = False
                                 if stato_precedente is True or stato_precedente is None:
+                                    figli_sospesi = children_by_parent.get(indirizzo_ip, [])
+                                    extra_child_msg = f"\n⏸️ {len(figli_sospesi)} sotto-dispositivi silenziati per guasto dell'host padre." if figli_sospesi else ""
+
                                     print(f"Invio notifica: Connessione Persa per {nome_dispositivo} ({indirizzo_ip}) ({consecutive_failures[indirizzo_ip]}/{offline_threshold})")
                                     await invia_messaggio(
-                                        f"⚠️ Avviso: la connessione è persa : {nome_dispositivo} ({indirizzo_ip}). ",
+                                        f"⚠️ Avviso: la connessione è persa : {nome_dispositivo} ({indirizzo_ip}). {extra_child_msg}",
                                         config.chat_id
                                     )
                                     scrivi_log("Connessione interrotta", nome_dispositivo, indirizzo_ip)
                                     ultima_notifica[indirizzo_ip] = datetime.now()
                         else:
-                            # Il dispositivo era già offline: gestione promemoria periodico (30 min)
                             ultimo_avviso = ultima_notifica.get(indirizzo_ip)
                             if ultimo_avviso is None or (datetime.now() - ultimo_avviso).total_seconds() > tempo_notifica_dispositivo:
                                 print(f"Invio promemoria: Connessione Persa per {nome_dispositivo} ({indirizzo_ip})")
