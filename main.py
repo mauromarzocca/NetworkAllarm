@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-version = "11.0.0-beta16"
+version = "11.0.0-beta17"
 
 # Timestamp per health check dinamico del loop di monitoraggio
 last_monitor_heartbeat = time.time()
@@ -895,27 +895,7 @@ def richiede_autorizzazione(func):
         return await func(update, context, *args, **kwargs)
     return wrapper
 
-@richiede_autorizzazione
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat_id = update.effective_chat.id
-    is_private = (update.effective_chat and update.effective_chat.type == "private") or (str(chat_id) != str(getattr(config, 'chat_id', '')))
-    cmd_id = update.message.message_id if update.message else None
-
-    if is_private:
-        await pulisci_interazione_precedente(chat_id, context)
-        await pulisci_anchor(chat_id, context)
-        _chat_interactions[chat_id] = {
-            "anchor_id": None,
-            "cmd_id": cmd_id,
-            "action_ids": [],
-            "temp_ids": []
-        }
-        save_chat_interactions()
-
-    # Reset wizard state
-    context.user_data['azione'] = None
-    context.user_data.pop('system_advance', None)
-
+async def build_start_message():
     nodo = get_nodo_corrente()
 
     # Controllo aggiornamenti
@@ -940,7 +920,96 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             stato_manut_msg = "\n\n🔧 <b>Manutenzione Globale Attiva (Manuale)</b>"
 
-    messaggio = f"✅ Nodo attivo: <b>{nodo}</b>\n{version_msg}{stato_manut_msg}\n\nCiao! Usa i pulsanti qui sotto per gestire il sistema."
+    return f"✅ Nodo attivo: <b>{nodo}</b>\n{version_msg}{stato_manut_msg}\n\nCiao! Usa i pulsanti qui sotto per gestire il sistema."
+
+def get_private_chat_targets():
+    channel_id = str(getattr(config, 'chat_id', ''))
+    targets = []
+    seen = set()
+
+    for cid in list(_chat_interactions.keys()):
+        cid_str = str(cid)
+        if cid_str != channel_id and cid_str not in seen:
+            seen.add(cid_str)
+            targets.append(cid)
+
+    for auth_id in getattr(config, 'autorizzati', []) or []:
+        try:
+            cid = int(auth_id)
+        except (TypeError, ValueError):
+            continue
+        cid_str = str(cid)
+        if cid_str != channel_id and cid_str not in seen:
+            seen.add(cid_str)
+            targets.append(cid)
+
+    return targets
+
+async def invia_start_automatico(app=None):
+    """
+    All'avvio del servizio (restart, post-update o switch di nodo), ripulisce i vecchi messaggi
+    nelle chat private autorizzate e invia silenziosamente il messaggio /start aggiornato
+    con nodo attivo, versione corrente e tastiera persistente.
+    """
+    try:
+        sync_chat_interactions_from_disk()
+        targets = get_private_chat_targets()
+        if not targets:
+            return
+
+        bot = app.bot if (app and hasattr(app, 'bot')) else get_bot()
+        if not bot:
+            return
+
+        messaggio = await build_start_message()
+        keyboard = get_custom_keyboard()
+
+        for cid in targets:
+            try:
+                await pulisci_interazione_precedente(cid, app)
+                await pulisci_anchor(cid, app)
+                sent_msg = await bot.send_message(
+                    chat_id=cid,
+                    text=messaggio,
+                    reply_markup=keyboard,
+                    parse_mode="HTML",
+                    disable_notification=True
+                )
+                if sent_msg:
+                    _chat_interactions[cid] = {
+                        "anchor_id": sent_msg.message_id,
+                        "cmd_id": None,
+                        "action_ids": [],
+                        "temp_ids": []
+                    }
+                    save_chat_interactions()
+            except Exception as e:
+                print(f"Avviso auto-start chat privata {cid}: {e}")
+    except Exception as e:
+        print(f"Errore in invia_start_automatico: {e}")
+
+@richiede_autorizzazione
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    is_private = (update.effective_chat and update.effective_chat.type == "private") or (str(chat_id) != str(getattr(config, 'chat_id', '')))
+    cmd_id = update.message.message_id if update.message else None
+
+    if is_private:
+        await pulisci_interazione_precedente(chat_id, context)
+        await pulisci_anchor(chat_id, context)
+        _chat_interactions[chat_id] = {
+            "anchor_id": None,
+            "cmd_id": cmd_id,
+            "action_ids": [],
+            "temp_ids": []
+        }
+        save_chat_interactions()
+
+    # Reset wizard state
+    context.user_data['azione'] = None
+    context.user_data.pop('system_advance', None)
+
+    messaggio = await build_start_message()
     sent_msg = await update.message.reply_text(
         messaggio,
         reply_markup=get_custom_keyboard(),
@@ -3162,6 +3231,8 @@ def main():
     async def post_init(app):
         # Avvia il loop di monitoraggio nativamente nel contesto dell'event loop di Application
         asyncio.create_task(avvio_monitoraggio())
+        # Rinfresca automaticamente la dashboard /start nelle chat private (restart, post-update, failover)
+        asyncio.create_task(invia_start_automatico(app))
 
     application = ApplicationBuilder().token(config.bot_token).post_init(post_init).build()
     

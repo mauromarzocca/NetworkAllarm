@@ -1,6 +1,6 @@
 # NetworkAllarm
 
-Versione : 11.0.0-beta16
+Versione : 11.0.0-beta17
 
 ![logo](/img/logo.png)
 
@@ -374,6 +374,8 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
 - Versione 11.0.0-beta16 : Consolidamento Pre-Release, Fix Blackout Padre-Figlio & Allineamento Setup:
   - **Fix Critico Allarme Blackout:** Risolto il calcolo `tutti_offline` in presenza di sotto-dispositivi silenziati o in manutenzione ereditata dal Padre.
   - **Protezione 2 Livelli & Integrità IP:** Bloccata la nidificazione accidentale a 3 livelli, propagato `parent_ip` su `conferma_modifica:si`, allineati `setup.py` e `config.example.py` (`parent_ip` e `PARENT_RECOVERY_GRACE_PERIOD = 180`) e rimossi gli import residui inutilizzati.
+- Versione 11.0.0-beta17 : Auto-Start Dashboard all'Avvio del Servizio (Restart, Post-Update & Failover):
+  - **Aggiornamento Automatico `/start`:** A ogni avvio, aggiornamento di versione o switch di nodo, il bot ripulisce la vecchia intestazione nelle chat private autorizzate e invia silenziosamente il nuovo `/start` aggiornato con nodo attivo, versione corrente e tastiera persistente.
 
 ---
 
