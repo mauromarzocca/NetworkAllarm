@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-version = "11.0.0-beta14"
+version = "11.0.0-beta15"
 
 # Timestamp per health check dinamico del loop di monitoraggio
 last_monitor_heartbeat = time.time()
@@ -1019,6 +1019,16 @@ def get_system_advance_keyboard():
         [KeyboardButton("⬅️ Menu Principale")]
     ], resize_keyboard=True, is_persistent=True)
 
+def build_device_grid_keyboard(pulsanti, back_text=None, back_callback=None, cols=2):
+    """
+    Costruisce una griglia inline uniforme a 2 colonne per elenchi di dispositivi cliccabili,
+    lasciando l'eventuale comando di ritorno al menu in solitario sull'ultima riga in basso.
+    """
+    righe = [pulsanti[i:i+cols] for i in range(0, len(pulsanti), cols)]
+    if back_text and back_callback:
+        righe.append([InlineKeyboardButton(back_text, callback_data=back_callback)])
+    return InlineKeyboardMarkup(righe)
+
 def build_device_maintenance_card(indirizzo_ip):
     """
     Costruisce testo HTML e InlineKeyboardMarkup dinamica con pulsante singolo ON/OFF
@@ -1170,6 +1180,19 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await rimuovi_dispositivo(update, context)
     elif query.data == 'gestione_dispositivo':
         await menu_gestione_dispositivo(update, context)
+    elif query.data == 'menu_principale':
+        if query and query.message:
+            try:
+                await query.message.delete()
+            except Exception:
+                pass
+        await pulisci_interazione_precedente(chat_id, context)
+        await invia_messaggio_ui(
+            "🏠 <b>Menu Principale</b>\nUsa i pulsanti della tastiera qui sotto per gestire il sistema.",
+            chat_id,
+            reply_markup=get_custom_keyboard(),
+            parse_mode="HTML"
+        )
     elif query.data == 'menu_invisibile':
         await mostra_menu_invisibile(update, context)
     elif query.data.startswith('toggle_inv:') or query.data.startswith('toggle_inv_'):
@@ -1416,9 +1439,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pulsanti = []
         for c_nome, c_ip in candidati:
             pulsanti.append(InlineKeyboardButton(f"🏢 {c_nome}", callback_data=f"set_padre:{indirizzo_ip}:{c_ip}"))
-        righe = [pulsanti[i:i+2] for i in range(0, len(pulsanti), 2)]
-        righe.append([InlineKeyboardButton("⬅️ Annulla", callback_data=f"modifica:{indirizzo_ip}")])
-        keyboard = InlineKeyboardMarkup(righe)
+        keyboard = build_device_grid_keyboard(pulsanti, back_text="⬅️ Annulla", back_callback=f"modifica:{indirizzo_ip}")
         msg_text = f"🔗 <b>Associa a Padre</b>\n\nSeleziona l'Host Padre per <b>{nome_dispositivo}</b> (<code>{indirizzo_ip}</code>):"
         try:
             await query.edit_message_text(msg_text, reply_markup=keyboard, parse_mode="HTML")
@@ -1798,10 +1819,8 @@ async def mostra_menu_invisibile(update: Update, context: ContextTypes.DEFAULT_T
         icona = "👻" if is_inv else "👁️"
         pulsanti.append(InlineKeyboardButton(f"{icona} {nome}", callback_data=f"toggle_inv:{ip}"))
 
-    # Griglia a 2 colonne per evitare troncamenti su schermi smartphone
-    righe = [pulsanti[i:i+2] for i in range(0, len(pulsanti), 2)]
-    righe.append([InlineKeyboardButton("⬅️ Gestione Dispositivo", callback_data='gestione_dispositivo')])
-    keyboard = InlineKeyboardMarkup(righe)
+    # Griglia a 2 colonne con pulsante di ritorno in solitario in basso
+    keyboard = build_device_grid_keyboard(pulsanti, back_text="⬅️ Gestione Dispositivo", back_callback='gestione_dispositivo')
 
     messaggio = (
         "👻 <b>Modalità Invisibile per Dispositivo</b>\n\n"
@@ -1909,9 +1928,7 @@ async def gestisci_manutenzione(update: Update, context: ContextTypes.DEFAULT_TY
 
         pulsanti.append(InlineKeyboardButton(label, callback_data=f"manut_disp:{ip}"))
 
-    righe = [pulsanti[i:i+3] for i in range(0, len(pulsanti), 3)]
-    righe.append([InlineKeyboardButton("⬅️ Torna a Manutenzione", callback_data='manutenzione')])
-    keyboard = InlineKeyboardMarkup(righe)
+    keyboard = build_device_grid_keyboard(pulsanti, back_text="⬅️ Torna a Manutenzione", back_callback='manutenzione')
 
     messaggio = "Dove vuoi gestire la manutenzione?"
     if update.callback_query and update.callback_query.message:
@@ -1951,7 +1968,7 @@ async def system_advance_menu(update: Update, context: ContextTypes.DEFAULT_TYPE
         is_inv = item[2] if len(item) > 2 else False
         label = f"👻 {nome}" if is_inv else nome
         pulsanti.append(InlineKeyboardButton(label, callback_data=f"sys_adv_info:{ip}"))
-    keyboard = InlineKeyboardMarkup([pulsanti[i:i+3] for i in range(0, len(pulsanti), 3)])
+    keyboard = build_device_grid_keyboard(pulsanti, back_text="⬅️ Menu Principale", back_callback='menu_principale')
 
     messaggio = "Seleziona il dispositivo per informazioni avanzate:"
     if update.callback_query and update.callback_query.message:
@@ -2732,9 +2749,7 @@ async def rimuovi_dispositivo(update: Update, context: ContextTypes.DEFAULT_TYPE
     pulsanti = []
     for dispositivo in dispositivi:
         pulsanti.append(InlineKeyboardButton(dispositivo[0], callback_data=f"rimuovi:{dispositivo[1]}"))
-    righe = [pulsanti[i:i+3] for i in range(0, len(pulsanti), 3)]
-    righe.append([InlineKeyboardButton("⬅️ Gestione Dispositivo", callback_data='gestione_dispositivo')])
-    keyboard = InlineKeyboardMarkup(righe)
+    keyboard = build_device_grid_keyboard(pulsanti, back_text="⬅️ Gestione Dispositivo", back_callback='gestione_dispositivo')
 
     messaggio = "🗑️ <b>Cancella Dispositivo</b>\n\nSeleziona il dispositivo da rimuovere:"
     if update.callback_query and update.callback_query.message:
@@ -2782,9 +2797,7 @@ async def modifica_dispositivo(update: Update, context: ContextTypes.DEFAULT_TYP
     pulsanti = []
     for dispositivo in dispositivi:
         pulsanti.append(InlineKeyboardButton(dispositivo[0], callback_data=f"modifica:{dispositivo[1]}"))
-    righe = [pulsanti[i:i+3] for i in range(0, len(pulsanti), 3)]
-    righe.append([InlineKeyboardButton("⬅️ Gestione Dispositivo", callback_data='gestione_dispositivo')])
-    keyboard = InlineKeyboardMarkup(righe)
+    keyboard = build_device_grid_keyboard(pulsanti, back_text="⬅️ Gestione Dispositivo", back_callback='gestione_dispositivo')
 
     messaggio = "✏️ <b>Modifica Dispositivo</b>\n\nSeleziona il dispositivo da modificare:"
     if update.callback_query and update.callback_query.message:

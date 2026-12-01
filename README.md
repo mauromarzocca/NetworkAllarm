@@ -1,6 +1,6 @@
 # NetworkAllarm
 
-Versione : 11.0.0-beta14
+Versione : 11.0.0-beta15
 
 ![logo](/img/logo.png)
 
@@ -369,6 +369,8 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
   - **Scheda Avviso Manutenzioni Residue:** Alla disattivazione della manutenzione globale, se rimangono dispositivi in manutenzione singola, il bot li elenca (con timer e sotto-dispositivi ereditati) offrendo i pulsanti rapidi in-place `🧹 Disattiva Tutte` e `👌 Lascia Attive`.
 - Versione 11.0.0-beta14 : Persistenza Sessione Chat Privata su Disco Condiviso (Restart & Failover):
   - **Pulizia Continua dopo Restart/Update/Failover:** Gli ID dei messaggi della chat privata (`_chat_interactions`) vengono ora salvati e sincronizzati automaticamente in `log/stato/chat_interactions.json` (con verifica preventiva di esistenza e scrittura sicura), permettendo la cancellazione dei messaggi precedenti anche dopo riavvii, cambi versione o switch di nodo.
+- Versione 11.0.0-beta15 : Griglia Uniforme a 2 Colonne per Tutti gli Elenchi Dispositivi:
+  - **Layout 2 Colonne + Ritorno in Solitario:** Tutti gli elenchi cliccabili di dispositivi (`Manutenzione Dispositivo`, `System Advance`, `Modifica`, `Cancella`, `Modalità Invisibile` e `Associa a Padre`) adottano una griglia uniforme a 2 colonne con il comando di ritorno al menu isolato sull'ultima riga in basso.
 
 ---
 
