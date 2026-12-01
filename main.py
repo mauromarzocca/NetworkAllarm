@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-version = "11.0.0-beta12"
+version = "11.0.0-beta13"
 
 # Timestamp per health check dinamico del loop di monitoraggio
 last_monitor_heartbeat = time.time()
@@ -996,6 +996,52 @@ def build_device_maintenance_card(indirizzo_ip):
     )
     return msg_text, InlineKeyboardMarkup(keyboard)
 
+def build_active_single_maintenance_prompt():
+    """
+    Verifica se esistono dispositivi ancora in manutenzione singola nel DB.
+    Se presenti, restituisce (testo_html, InlineKeyboardMarkup) con i pulsanti
+    per disattivarli tutti con un clic o lasciarli attivi; altrimenti (None, None).
+    """
+    attivi = []
+    children_counts = {}
+    try:
+        with get_db_cursor() as cursor:
+            cursor.execute("SELECT Nome, IP, parent_ip FROM monitor WHERE Maintenence = TRUE")
+            attivi = cursor.fetchall()
+            if not attivi:
+                return None, None
+            cursor.execute("SELECT parent_ip, COUNT(*) FROM monitor WHERE parent_ip IS NOT NULL AND parent_ip != '' GROUP BY parent_ip")
+            for p_ip, cnt in cursor.fetchall():
+                children_counts[p_ip] = cnt
+    except Exception as e:
+        print(f"Errore verifica manutenzioni singole residue: {e}")
+        return None, None
+
+    righe = [
+        "⚠️ <b>Attenzione: manutenzioni singole ancora attive</b>\n"
+        "I seguenti dispositivi restano in manutenzione:"
+    ]
+    for nome, ip, _p_ip in attivi:
+        child_count = children_counts.get(ip, 0)
+        icon = "🏢" if child_count > 0 else "🖥️"
+        scadenza = dispositivi_manutenzione_scadenza.get(ip)
+        stato_txt = format_tempo_residuo(scadenza) if scadenza else "Manuale"
+        extra_figli = f" <i>(+{child_count} sotto-dispositiv{'o' if child_count == 1 else 'i'})</i>" if child_count > 0 else ""
+        righe.append(
+            f"• {icon} <b>{html.escape(str(nome))}</b> (<code>{html.escape(str(ip))}</code>) — {html.escape(stato_txt)}{extra_figli}"
+        )
+
+    if len(attivi) == 1:
+        btn_clear_label = f"🧹 Disattiva anche {attivi[0][0]}"
+    else:
+        btn_clear_label = f"🧹 Disattiva Tutte ({len(attivi)})"
+
+    keyboard = [
+        [InlineKeyboardButton(btn_clear_label, callback_data="clear_all_single_maint")],
+        [InlineKeyboardButton("👌 Lascia Attive", callback_data="keep_all_single_maint")]
+    ]
+    return "\n".join(righe), InlineKeyboardMarkup(keyboard)
+
 @richiede_autorizzazione
 async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global manutenzione_programmata_scadenza
@@ -1022,6 +1068,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     _toast_prefixes = (
         'toggle_inv:', 'toggle_inv_',
         'manutenzione_on_global', 'manutenzione_off_global',
+        'clear_all_single_maint', 'keep_all_single_maint',
         'dissocia_padre:', 'associa_padre:', 'set_padre:',
         'manut_act:', 'manut_temp_val:', 'manut_temp_val_'
     )
@@ -1063,8 +1110,73 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await termina_manutenzione(update, context)
             await query.answer("✅ Manutenzione Globale Disattivata!", show_alert=False)
             await menu_manutenzione(update, context)
+            prompt_text, prompt_kb = build_active_single_maintenance_prompt()
+            if prompt_text:
+                await invia_messaggio_ui(prompt_text, chat_id, reply_markup=prompt_kb, parse_mode="HTML")
         else:
             await query.answer("⚠️ La manutenzione non è attiva.", show_alert=False)
+    elif query.data == 'clear_all_single_maint':
+        disattivati = []
+        try:
+            with get_db_cursor(commit=True) as cursor:
+                cursor.execute("SELECT Nome, IP FROM monitor WHERE Maintenence = TRUE")
+                disattivati = cursor.fetchall()
+                if disattivati:
+                    cursor.execute("UPDATE monitor SET Maintenence = FALSE WHERE Maintenence = TRUE")
+        except Exception as e:
+            print(f"Errore disattivazione manutenzioni singole: {e}")
+
+        if not disattivati:
+            await query.answer("ℹ️ Nessuna manutenzione singola attiva.", show_alert=False)
+            msg_done = "ℹ️ Nessuna manutenzione singola attiva da disattivare."
+        else:
+            for nome, ip in disattivati:
+                dispositivi_manutenzione_scadenza.pop(ip, None)
+                scrivi_log(f"Manutenzione Disattiva su {nome} - {ip}")
+            save_maintenance_data(individual_expiries=dispositivi_manutenzione_scadenza)
+
+            if str(chat_id) != str(config.chat_id):
+                if len(disattivati) == 1:
+                    n, i = disattivati[0]
+                    await invia_messaggio(f"Manutenzione Disattiva su {n} - {i}", config.chat_id)
+                else:
+                    elenco_canale = ", ".join(f"{n} ({i})" for n, i in disattivati)
+                    await invia_messaggio(f"✅ Manutenzione singola disattivata su: {elenco_canale}", config.chat_id)
+
+            await query.answer("✅ Tutte le manutenzioni singole disattivate!", show_alert=False)
+            nomi_html = ", ".join(f"<b>{html.escape(str(n))}</b>" for n, _ in disattivati)
+            msg_done = f"✅ <b>Manutenzioni singole disattivate</b>\nRipristinato il monitoraggio su: {nomi_html}."
+
+        if query and query.message:
+            try:
+                await query.edit_message_text(msg_done, parse_mode="HTML")
+            except Exception:
+                await invia_messaggio_ui(msg_done, chat_id, parse_mode="HTML")
+        else:
+            await invia_messaggio_ui(msg_done, chat_id, parse_mode="HTML")
+    elif query.data == 'keep_all_single_maint':
+        rimasti = []
+        try:
+            with get_db_cursor() as cursor:
+                cursor.execute("SELECT Nome FROM monitor WHERE Maintenence = TRUE")
+                rimasti = [row[0] for row in cursor.fetchall()]
+        except Exception as e:
+            print(f"Errore lettura manutenzioni singole: {e}")
+
+        await query.answer("👌 Manutenzioni singole mantenute", show_alert=False)
+        if rimasti:
+            nomi_html = ", ".join(f"<b>{html.escape(str(n))}</b>" for n in rimasti)
+            msg_kept = f"ℹ️ <b>Manutenzioni singole mantenute attive:</b> {nomi_html}."
+        else:
+            msg_kept = "ℹ️ Nessuna manutenzione singola attiva."
+
+        if query and query.message:
+            try:
+                await query.edit_message_text(msg_kept, parse_mode="HTML")
+            except Exception:
+                await invia_messaggio_ui(msg_kept, chat_id, parse_mode="HTML")
+        else:
+            await invia_messaggio_ui(msg_kept, chat_id, parse_mode="HTML")
     elif query.data.startswith('manutenzione_temp_') and not query.data.startswith('manutenzione_temp_disp_'):
         minuti = int(query.data.split('_')[2])
         manutenzione_programmata_scadenza = datetime.now() + timedelta(minutes=minuti)
@@ -1465,6 +1577,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             msg_text = "ℹ️ La manutenzione globale è già attiva."
         await invia_messaggio_ui(msg_text, chat_id, reply_markup=get_manutenzione_keyboard(), parse_mode="HTML")
     elif text in ("🔴 Disattiva Manutenzione", "❌ Disattiva (OFF)", "❌ Disattiva Manutenzione"):
+        was_active = modalita_manutenzione
         if modalita_manutenzione:
             manutenzione_programmata_scadenza = None
             save_maintenance_data(clear_global=True)
@@ -1473,6 +1586,10 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             msg_text = "ℹ️ La manutenzione globale è già disattivata."
         await invia_messaggio_ui(msg_text, chat_id, reply_markup=get_manutenzione_keyboard(), parse_mode="HTML")
+        if was_active:
+            prompt_text, prompt_kb = build_active_single_maintenance_prompt()
+            if prompt_text:
+                await invia_messaggio_ui(prompt_text, chat_id, reply_markup=prompt_kb, parse_mode="HTML")
     elif text == "🔧 Manutenzione Dispositivo":
         await gestisci_manutenzione(update, context)
     elif text == "⬅️ Torna a Manutenzione":

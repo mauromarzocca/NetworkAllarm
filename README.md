@@ -1,6 +1,6 @@
 # NetworkAllarm
 
-Versione : 11.0.0-beta12
+Versione : 11.0.0-beta13
 
 ![logo](/img/logo.png)
 
@@ -365,6 +365,8 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
   - **Pulsante Unico Dinamico ON/OFF:** Unificati i pulsanti di manutenzione globale (`ReplyKeyboard`) e per singolo dispositivo (`InlineKeyboard`) in un singolo pulsante contestuale (`🟢 Attiva Manutenzione` / `🔴 Disattiva Manutenzione`) con aggiornamento istantaneo in-place, feedback toast nativo e protezione idempotente anti-desync.
 - Versione 11.0.0-beta12 : Pulizia Stringhe di Log per Backup, Ripristino e Archiviazione:
   - **Log Puliti Senza Suffisso `127.0.0.1`:** Rimossi i vecchi parametri segnaposto (`- Server (127.0.0.1)` / `- Cron (127.0.0.1)`) da `backup.py`, `restore.py` e `archive_log.py` per voci di log più pulite (es. `Backup completato`).
+- Versione 11.0.0-beta13 : Avviso & Disattivazione Rapida Manutenzioni Singole Residue:
+  - **Scheda Avviso Manutenzioni Residue:** Alla disattivazione della manutenzione globale, se rimangono dispositivi in manutenzione singola, il bot li elenca (con timer e sotto-dispositivi ereditati) offrendo i pulsanti rapidi in-place `🧹 Disattiva Tutte` e `👌 Lascia Attive`.
 
 ---
 
