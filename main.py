@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-version = "11.0.0-beta13"
+version = "11.0.0-beta14"
 
 # Timestamp per health check dinamico del loop di monitoraggio
 last_monitor_heartbeat = time.time()
@@ -391,7 +391,74 @@ def format_tempo_residuo(scadenza_dt):
 
 # Gestione sessione interattiva chat privata: garantisce la visualizzazione di soli <comando> / <azione>
 # Mappa: chat_id -> { "anchor_id": int, "cmd_id": int, "action_ids": list[int], "temp_ids": list[int] }
-_chat_interactions = {}
+CHAT_INTERACTIONS_FILE = os.path.join(cartella_stato_condivisa, "chat_interactions.json")
+_chat_interactions_mtime = 0.0
+
+def _parse_chat_interactions_dict(raw_data):
+    parsed = {}
+    if not isinstance(raw_data, dict):
+        return parsed
+    for k, v in raw_data.items():
+        if not isinstance(v, dict):
+            continue
+        key_str = str(k)
+        chat_key = int(key_str) if key_str.lstrip("-").isdigit() else key_str
+        parsed[chat_key] = {
+            "anchor_id": v.get("anchor_id"),
+            "cmd_id": v.get("cmd_id"),
+            "action_ids": list(v.get("action_ids") or []),
+            "temp_ids": list(v.get("temp_ids") or []),
+        }
+    return parsed
+
+def load_chat_interactions():
+    global _chat_interactions_mtime
+    if not os.path.exists(CHAT_INTERACTIONS_FILE):
+        _chat_interactions_mtime = 0.0
+        return {}
+    try:
+        with open(CHAT_INTERACTIONS_FILE, "r", encoding="utf-8") as f:
+            content = f.read().strip()
+            if not content:
+                return {}
+            raw = json.loads(content)
+        _chat_interactions_mtime = os.path.getmtime(CHAT_INTERACTIONS_FILE)
+        return _parse_chat_interactions_dict(raw)
+    except Exception as e:
+        print(f"Avviso caricamento stato interazioni chat ({CHAT_INTERACTIONS_FILE}): {e}")
+        return {}
+
+def save_chat_interactions():
+    global _chat_interactions_mtime
+    try:
+        os.makedirs(os.path.dirname(CHAT_INTERACTIONS_FILE), exist_ok=True)
+        payload = {str(k): v for k, v in _chat_interactions.items()}
+        tmp_path = f"{CHAT_INTERACTIONS_FILE}.tmp"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f)
+            os.replace(tmp_path, CHAT_INTERACTIONS_FILE)
+        except Exception:
+            with open(CHAT_INTERACTIONS_FILE, "w", encoding="utf-8") as f:
+                json.dump(payload, f)
+        _chat_interactions_mtime = os.path.getmtime(CHAT_INTERACTIONS_FILE)
+    except Exception as e:
+        print(f"Errore salvataggio stato interazioni chat: {e}")
+
+def sync_chat_interactions_from_disk():
+    global _chat_interactions_mtime
+    if not os.path.exists(CHAT_INTERACTIONS_FILE):
+        return
+    try:
+        mtime = os.path.getmtime(CHAT_INTERACTIONS_FILE)
+        if mtime > _chat_interactions_mtime:
+            loaded = load_chat_interactions()
+            _chat_interactions.clear()
+            _chat_interactions.update(loaded)
+    except Exception as e:
+        print(f"Avviso sincronizzazione stato interazioni chat: {e}")
+
+_chat_interactions = load_chat_interactions()
 
 def registra_messaggio_azione(chat_id, msg_id):
     if not msg_id or str(chat_id) == str(getattr(config, 'chat_id', '')):
@@ -400,6 +467,7 @@ def registra_messaggio_azione(chat_id, msg_id):
         _chat_interactions[chat_id] = {"anchor_id": None, "cmd_id": None, "action_ids": [], "temp_ids": []}
     if msg_id not in _chat_interactions[chat_id]["action_ids"]:
         _chat_interactions[chat_id]["action_ids"].append(msg_id)
+        save_chat_interactions()
 
 def registra_messaggio_temporaneo(chat_id, msg_id):
     if not msg_id or str(chat_id) == str(getattr(config, 'chat_id', '')):
@@ -408,10 +476,12 @@ def registra_messaggio_temporaneo(chat_id, msg_id):
         _chat_interactions[chat_id] = {"anchor_id": None, "cmd_id": None, "action_ids": [], "temp_ids": []}
     if msg_id not in _chat_interactions[chat_id]["temp_ids"]:
         _chat_interactions[chat_id]["temp_ids"].append(msg_id)
+        save_chat_interactions()
 
 async def pulisci_messaggi_temporanei(chat_id, context=None):
     if str(chat_id) == str(getattr(config, 'chat_id', '')):
         return
+    sync_chat_interactions_from_disk()
     session = _chat_interactions.get(chat_id)
     if not session or not session.get("temp_ids"):
         return
@@ -424,10 +494,12 @@ async def pulisci_messaggi_temporanei(chat_id, context=None):
         except Exception:
             pass
     session["temp_ids"] = []
+    save_chat_interactions()
 
 async def pulisci_messaggi_azione(chat_id, context=None):
     if str(chat_id) == str(getattr(config, 'chat_id', '')):
         return
+    sync_chat_interactions_from_disk()
     session = _chat_interactions.get(chat_id)
     if not session or not session.get("action_ids"):
         return
@@ -440,10 +512,12 @@ async def pulisci_messaggi_azione(chat_id, context=None):
         except Exception:
             pass
     session["action_ids"] = []
+    save_chat_interactions()
 
 async def pulisci_anchor(chat_id, context=None):
     if str(chat_id) == str(getattr(config, 'chat_id', '')):
         return
+    sync_chat_interactions_from_disk()
     session = _chat_interactions.get(chat_id)
     if not session or not session.get("anchor_id"):
         return
@@ -455,6 +529,7 @@ async def pulisci_anchor(chat_id, context=None):
     except Exception:
         pass
     session["anchor_id"] = None
+    save_chat_interactions()
 
 async def pulisci_interazione_precedente(chat_id, context=None):
     """
@@ -466,6 +541,7 @@ async def pulisci_interazione_precedente(chat_id, context=None):
     if str(chat_id) == str(getattr(config, 'chat_id', '')):
         return
 
+    sync_chat_interactions_from_disk()
     session = _chat_interactions.get(chat_id)
     if not session:
         return
@@ -489,6 +565,7 @@ async def pulisci_interazione_precedente(chat_id, context=None):
     session["cmd_id"] = None
     session["action_ids"] = []
     session["temp_ids"] = []
+    save_chat_interactions()
 
 async def invia_messaggio_ui(messaggio, chat_id, reply_markup=None, parse_mode=None, is_action=True, is_temp=False):
     """
@@ -834,6 +911,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "action_ids": [],
             "temp_ids": []
         }
+        save_chat_interactions()
 
     # Reset wizard state
     context.user_data['azione'] = None
@@ -871,6 +949,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
     if is_private and sent_msg:
         _chat_interactions[chat_id]["anchor_id"] = sent_msg.message_id
+        save_chat_interactions()
         
 @richiede_autorizzazione
 async def mostra_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1512,6 +1591,9 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     is_private = (update.effective_chat and update.effective_chat.type == "private") or (str(chat_id) != str(getattr(config, 'chat_id', '')))
     cmd_id = update.message.message_id if update.message else None
 
+    if is_private:
+        sync_chat_interactions_from_disk()
+
     if is_private and cmd_id and _chat_interactions.get(chat_id, {}).get("cmd_id") != cmd_id:
         await pulisci_interazione_precedente(chat_id, context)
         if chat_id not in _chat_interactions:
@@ -1522,6 +1604,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "temp_ids": []
             }
         _chat_interactions[chat_id]["cmd_id"] = cmd_id
+        save_chat_interactions()
 
     # Se l'anchor_id è assente (es. primo comando dopo riavvio o reset), invia l'intestazione che fissa la tastiera persistente
     if is_private and _chat_interactions.get(chat_id, {}).get("anchor_id") is None and update.message and update.message.text != "☑️ Start":
@@ -1533,6 +1616,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         if anchor_msg:
             _chat_interactions[chat_id]["anchor_id"] = anchor_msg.message_id
+            save_chat_interactions()
 
     # Reset di eventuali flussi interattivi pendenti all'invio di un nuovo comando da tastiera
     context.user_data['azione'] = None

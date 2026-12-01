@@ -1,6 +1,6 @@
 # NetworkAllarm
 
-Versione : 11.0.0-beta13
+Versione : 11.0.0-beta14
 
 ![logo](/img/logo.png)
 
@@ -367,6 +367,8 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
   - **Log Puliti Senza Suffisso `127.0.0.1`:** Rimossi i vecchi parametri segnaposto (`- Server (127.0.0.1)` / `- Cron (127.0.0.1)`) da `backup.py`, `restore.py` e `archive_log.py` per voci di log più pulite (es. `Backup completato`).
 - Versione 11.0.0-beta13 : Avviso & Disattivazione Rapida Manutenzioni Singole Residue:
   - **Scheda Avviso Manutenzioni Residue:** Alla disattivazione della manutenzione globale, se rimangono dispositivi in manutenzione singola, il bot li elenca (con timer e sotto-dispositivi ereditati) offrendo i pulsanti rapidi in-place `🧹 Disattiva Tutte` e `👌 Lascia Attive`.
+- Versione 11.0.0-beta14 : Persistenza Sessione Chat Privata su Disco Condiviso (Restart & Failover):
+  - **Pulizia Continua dopo Restart/Update/Failover:** Gli ID dei messaggi della chat privata (`_chat_interactions`) vengono ora salvati e sincronizzati automaticamente in `log/stato/chat_interactions.json` (con verifica preventiva di esistenza e scrittura sicura), permettendo la cancellazione dei messaggi precedenti anche dopo riavvii, cambi versione o switch di nodo.
 
 ---
 

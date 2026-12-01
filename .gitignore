@@ -21,6 +21,7 @@ config.py
 
 # File temporanei e di stato runtime
 stato/
+log/stato/
 log/*.log
 log/*/*.log
 *.sql
