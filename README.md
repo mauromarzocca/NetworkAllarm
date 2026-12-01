@@ -1,6 +1,6 @@
 # NetworkAllarm
 
-Versione : 11.0.0-beta9
+Versione : 11.0.0-beta10
 
 ![logo](/img/logo.png)
 
@@ -358,6 +358,9 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
   - **Silenziamento & Grace Period:** Silenziamento automatico dei sotto-dispositivi in caso di caduta del padre per evitare alert storm; grace period (buffer di avvio configurabile, default 180s) alla ripartenza dell'host padre.
   - **Manutenzione Ereditaria:** Ereditarietà dinamica dello stato di manutenzione dell'host padre mantenendo la piena autonomia delle singole macchine.
   - **UI Telegram con Gestione Scheda Host & Albero:** Visualizzazione ad albero indentata in `Stato Connessioni` e pulsanti contestuali dinamici (`🔗 Associa a Padre`, `🔓 Dissocia da Padre`, `🔄 Cambia Padre`) con modifica in-place.
+- Versione 11.0.0-beta10 : Restyling Stato Connessioni (Albero a 2 Righe, Riepilogo & Sezione Invisibili):
+  - **Intestazione Riepilogativa:** Contatori immediati in testa al report (`🟢 Online · 🔴 Offline · 🔧 Manut. · 👻 Invisibili`).
+  - **Layout Albero a 2 Righe Mobile-First:** Indentazione tipografica con spazi fissi (`em-space`), IP cliccabili in `<code>`, dettagli di manutenzione/ereditarietà sulla seconda riga e sezione `👻 Modalità Invisibile` dedicata in fondo.
 
 ---
 

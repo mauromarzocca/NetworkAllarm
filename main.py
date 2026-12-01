@@ -17,6 +17,7 @@ from utils import scrivi_log, invia_messaggio, invia_messaggi_divisi, get_curren
 import ipaddress
 import paramiko
 import re
+import html
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
@@ -24,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-version = "11.0.0-beta9"
+version = "11.0.0-beta10"
 
 # Timestamp per health check dinamico del loop di monitoraggio
 last_monitor_heartbeat = time.time()
@@ -1703,22 +1704,96 @@ async def system_advance_menu(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     await invia_messaggio_ui(messaggio, chat_id, reply_markup=keyboard)
 
+def formatta_stato_connessioni(dev_map, is_global_maint=False, maint_reason=None, maint_expiry=None):
+    """
+    Formatta lo stato connessioni in layout gerarchico a 2 righe per Telegram HTML:
+    - Intestazione riepilogativa con contatori (Online, Offline, Manutenzione, Invisibili)
+    - Blocchi Host Padre con rami ad albero indentati (em-space) per VM e Container
+    - Host autonomi attivi
+    - Sezione dedicata in fondo per gli host autonomi in Modalità Invisibile
+    """
+    if not dev_map:
+        return "📊 <b>Stato Connessioni</b>\n\nNessun dispositivo presente nel database."
+
+    counts = {'online': 0, 'offline': 0, 'manut': 0, 'invis': 0}
+    for dev in dev_map.values():
+        cat = dev.get('state_cat', 'offline')
+        if cat in counts:
+            counts[cat] += 1
+
+    header_lines = ["📊 <b>Stato Connessioni</b>"]
+    summary_parts = [f"🟢 {counts['online']} Online", f"🔴 {counts['offline']} Offline"]
+    if counts['manut'] > 0:
+        summary_parts.append(f"🔧 {counts['manut']} Manut.")
+    if counts['invis'] > 0:
+        summary_parts.append(f"👻 {counts['invis']} Invisibili")
+    header_lines.append(" · ".join(summary_parts))
+
+    blocks = ["\n".join(header_lines)]
+
+    if is_global_maint:
+        m_lines = ["🔧 <b>Modalità Manutenzione Globale Attiva</b>"]
+        if maint_reason:
+            m_lines.append(f"Motivo: {html.escape(str(maint_reason))}")
+        if maint_expiry:
+            m_lines.append(f"⏳ {format_tempo_residuo(maint_expiry)}")
+        blocks.append("\n".join(m_lines))
+
+    def _detail_line(ip_str, detail):
+        base = f"<code>{html.escape(str(ip_str))}</code>"
+        return f"{base} · {html.escape(str(detail))}" if detail else base
+
+    children_by_parent = {}
+    for dev in dev_map.values():
+        if dev['parent_ip'] and dev['parent_ip'] in dev_map:
+            children_by_parent.setdefault(dev['parent_ip'], []).append(dev)
+
+    roots = [dev for dev in dev_map.values() if not dev['parent_ip'] or dev['parent_ip'] not in dev_map]
+    padri_con_figli = [d for d in roots if d['ip'] in children_by_parent]
+    autonomi_attivi = [d for d in roots if d['ip'] not in children_by_parent and not d['invis']]
+    autonomi_invisibili = [d for d in roots if d['ip'] not in children_by_parent and d['invis']]
+
+    # 1. Blocchi Host Padre -> Figli (albero a 2 righe con spaziatura tipografica em-space)
+    for padre in padri_con_figli:
+        figli = children_by_parent[padre['ip']]
+        p_lines = [
+            f"🏢 <b>{html.escape(padre['nome'])}</b> — {padre['status_badge']}",
+            f"│\u2003{_detail_line(padre['ip'], padre.get('status_detail', ''))}"
+        ]
+        for idx, f in enumerate(figli):
+            is_last = (idx == len(figli) - 1)
+            branch = "└─" if is_last else "├─"
+            cont = "\u2003\u2003" if is_last else "│\u2003\u2003"
+            c_icon = "📦 " if any(k in f['nome'].lower() for k in ["ct", "container", "lxc", "docker"]) else "💻 "
+            p_lines.append(f"{branch} {c_icon}<b>{html.escape(f['nome'])}</b> — {f['status_badge']}")
+            p_lines.append(f"{cont}{_detail_line(f['ip'], f.get('status_detail', ''))}")
+        blocks.append("\n".join(p_lines))
+
+    # 2. Host Autonomi Attivi
+    if autonomi_attivi:
+        auto_lines = []
+        for d in autonomi_attivi:
+            auto_lines.append(f"🖥️ <b>{html.escape(d['nome'])}</b> — {d['status_badge']}")
+            auto_lines.append(f"\u2003{_detail_line(d['ip'], d.get('status_detail', ''))}")
+        blocks.append("\n".join(auto_lines))
+
+    # 3. Host Autonomi Invisibili (in fondo)
+    if autonomi_invisibili:
+        inv_lines = ["👻 <b>Modalità Invisibile</b>"]
+        for d in autonomi_invisibili:
+            inv_lines.append(f"🖥️ <b>{html.escape(d['nome'])}</b> — {d['status_badge']}")
+            inv_lines.append(f"\u2003{_detail_line(d['ip'], d.get('status_detail', ''))}")
+        blocks.append("\n".join(inv_lines))
+
+    return "\n\n".join(blocks)
+
 @richiede_autorizzazione
 async def verifica_stato_connessioni(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global modalita_manutenzione, manutenzione_programmata_scadenza, dispositivi_manutenzione_scadenza, manutenzione_reason
-    stati_connessioni = []
     with get_db_cursor() as cursor:
         query = ("SELECT Nome, IP, Maintenence, Invisibile, parent_ip FROM monitor")
         cursor.execute(query)
         dispositivi = cursor.fetchall()
-
-    if modalita_manutenzione:
-        header = "🔧 <b>Modalità Manutenzione Globale Attiva</b>"
-        if manutenzione_reason:
-            header += f"\nMotivo: {manutenzione_reason}"
-        if manutenzione_programmata_scadenza:
-            header += f"\n⏳ {format_tempo_residuo(manutenzione_programmata_scadenza)}"
-        stati_connessioni.append(header + "\n")
 
     # Mappa dei dispositivi per IP
     dev_map = {}
@@ -1734,13 +1809,17 @@ async def verifica_stato_connessioni(update: Update, context: ContextTypes.DEFAU
             'maint': maint,
             'invis': invis,
             'parent_ip': parent_ip,
-            'status_str': ""
+            'state_cat': 'offline',
+            'status_badge': '',
+            'status_detail': ''
         }
 
     # Calcolo stato per ciascun dispositivo
     for ip, dev in dev_map.items():
         if dev['invis']:
-            dev['status_str'] = "👻 Invisibile (Solo System Advance)"
+            dev['state_cat'] = 'invis'
+            dev['status_badge'] = "👻 Invisibile"
+            dev['status_detail'] = "Solo System Advance"
             continue
 
         parent_ip = dev['parent_ip']
@@ -1748,44 +1827,40 @@ async def verifica_stato_connessioni(update: Update, context: ContextTypes.DEFAU
         parent_maint = parent_dev and parent_dev['maint']
 
         if modalita_manutenzione or dev['maint'] or parent_maint:
+            dev['state_cat'] = 'manut'
+            dev['status_badge'] = "🔧 Manutenzione"
             scadenza_indiv = dispositivi_manutenzione_scadenza.get(ip)
-            tempo_extra = f" ({format_tempo_residuo(scadenza_indiv)})" if scadenza_indiv else ""
+            tempo_str = format_tempo_residuo(scadenza_indiv) if scadenza_indiv else ""
+            detail_parts = []
             if modalita_manutenzione and dev['maint']:
-                stato_desc = f"Manutenzione (Globale + Singola){tempo_extra}"
+                detail_parts.append("Globale + Singola")
             elif modalita_manutenzione:
-                stato_desc = "Manutenzione (Globale)"
+                detail_parts.append("Globale")
             elif parent_maint:
                 p_nome = parent_dev['nome'] if parent_dev else 'Padre'
-                stato_desc = f"Manutenzione (Ereditata da {p_nome})"
-            else:
-                stato_desc = f"Manutenzione{tempo_extra}"
-            dev['status_str'] = stato_desc
+                if dev['maint']:
+                    detail_parts.append(f"ereditata da {p_nome} + Singola")
+                else:
+                    detail_parts.append(f"ereditata da {p_nome}")
+            if tempo_str:
+                detail_parts.append(tempo_str)
+            dev['status_detail'] = " · ".join(detail_parts)
         else:
             print(f"Verifica connessione per {dev['nome']} ({ip})")
             is_online = await controlla_connessione(ip, skip_maintenance_check=True)
-            dev['status_str'] = "Online" if is_online else "Offline"
+            if is_online:
+                dev['state_cat'] = 'online'
+                dev['status_badge'] = "🟢 Online"
+            else:
+                dev['state_cat'] = 'offline'
+                dev['status_badge'] = "🔴 Offline"
 
-    # Raggruppa in Padri e Figli per rendering ad albero
-    padri = [dev for dev in dev_map.values() if not dev['parent_ip'] or dev['parent_ip'] not in dev_map]
-    children_by_parent = {}
-    for dev in dev_map.values():
-        if dev['parent_ip'] and dev['parent_ip'] in dev_map:
-            children_by_parent.setdefault(dev['parent_ip'], []).append(dev)
-
-    for padre in padri:
-        figli = children_by_parent.get(padre['ip'], [])
-        if figli:
-            icon_padre = "🏢"
-            stati_connessioni.append(f"{icon_padre} <b>{padre['nome']}</b> ({padre['ip']}) : {padre['status_str']}")
-            for idx, f in enumerate(figli):
-                branch = "└── " if idx == len(figli) - 1 else "├── "
-                c_icon = "📦 " if any(k in f['nome'].lower() for k in ["ct", "container", "lxc", "docker"]) else "💻 "
-                stati_connessioni.append(f"   {branch}{c_icon}<b>{f['nome']}</b> ({f['ip']}) : {f['status_str']}")
-        else:
-            icon_host = "🖥️"
-            stati_connessioni.append(f"{icon_host} {padre['nome']} ({padre['ip']}) : {padre['status_str']}")
-
-    messaggio = "\n".join(stati_connessioni)
+    messaggio = formatta_stato_connessioni(
+        dev_map,
+        is_global_maint=modalita_manutenzione,
+        maint_reason=manutenzione_reason,
+        maint_expiry=manutenzione_programmata_scadenza
+    )
     await invia_messaggio_ui(messaggio, update.effective_chat.id, parse_mode="HTML")
 
 @richiede_autorizzazione
