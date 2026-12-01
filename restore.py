@@ -104,7 +104,7 @@ async def esegui_restore(selected_backup):
         # Messaggi di successo
         messaggio_successo = f"✅ Ripristino completato!\nBackup: {os.path.basename(selected_backup)}"
         await invia_messaggio(messaggio_successo, chat_id)
-        scrivi_log("Ripristino completato", nome_dispositivo="Server", indirizzo_ip="127.0.0.1")
+        scrivi_log("Ripristino completato")
         log_queue.join()
 
     except Exception as e:
@@ -112,7 +112,7 @@ async def esegui_restore(selected_backup):
         messaggio_errore = f"❌ Errore durante il ripristino: {str(e)}"
         print(messaggio_errore)
         await invia_messaggio(messaggio_errore, chat_id)
-        scrivi_log("Errore Ripristino", nome_dispositivo="Server", indirizzo_ip="127.0.0.1")
+        scrivi_log("Errore Ripristino")
         log_queue.join()
         sys.exit(1)
     finally:

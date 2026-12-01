@@ -1,6 +1,6 @@
 # NetworkAllarm
 
-Versione : 11.0.0-beta11
+Versione : 11.0.0-beta12
 
 ![logo](/img/logo.png)
 
@@ -363,6 +363,8 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
   - **Layout Albero a 2 Righe Mobile-First:** Indentazione tipografica con spazi fissi (`em-space`), IP cliccabili in `<code>`, dettagli di manutenzione/ereditarietà sulla seconda riga e sezione `👻 Modalità Invisibile` dedicata in fondo.
 - Versione 11.0.0-beta11 : Pulsanti Dinamici Singoli ON/OFF per Manutenzione Globale & Dispositivo:
   - **Pulsante Unico Dinamico ON/OFF:** Unificati i pulsanti di manutenzione globale (`ReplyKeyboard`) e per singolo dispositivo (`InlineKeyboard`) in un singolo pulsante contestuale (`🟢 Attiva Manutenzione` / `🔴 Disattiva Manutenzione`) con aggiornamento istantaneo in-place, feedback toast nativo e protezione idempotente anti-desync.
+- Versione 11.0.0-beta12 : Pulizia Stringhe di Log per Backup, Ripristino e Archiviazione:
+  - **Log Puliti Senza Suffisso `127.0.0.1`:** Rimossi i vecchi parametri segnaposto (`- Server (127.0.0.1)` / `- Cron (127.0.0.1)`) da `backup.py`, `restore.py` e `archive_log.py` per voci di log più pulite (es. `Backup completato`).
 
 ---
 

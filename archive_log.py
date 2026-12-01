@@ -83,7 +83,7 @@ async def archivia_mesi_precedenti():
             chat_id = getattr(config, 'chat_id', None)
             if chat_id:
                 await invia_messaggio(messaggio, chat_id)
-            scrivi_log(f"Archiviazione completata ({len(archiviati)} mesi)", nome_dispositivo="Cron", indirizzo_ip="127.0.0.1")
+            scrivi_log(f"Archiviazione completata ({len(archiviati)} mesi)")
 
         if errori:
             messaggio_err = (
@@ -93,7 +93,7 @@ async def archivia_mesi_precedenti():
             chat_id = getattr(config, 'chat_id', None)
             if chat_id:
                 await invia_messaggio(messaggio_err, chat_id)
-            scrivi_log("Errore archiviazione log", nome_dispositivo="Cron", indirizzo_ip="127.0.0.1")
+            scrivi_log("Errore archiviazione log")
 
     except Exception as e:
         errore_globale = f"❌ Errore critico durante l'archiviazione log: {e}"
@@ -101,7 +101,7 @@ async def archivia_mesi_precedenti():
         chat_id = getattr(config, 'chat_id', None)
         if chat_id:
             await invia_messaggio(errore_globale, chat_id)
-        scrivi_log("Errore critico archiviazione log", nome_dispositivo="Cron", indirizzo_ip="127.0.0.1")
+        scrivi_log("Errore critico archiviazione log")
     finally:
         log_queue.join()
 

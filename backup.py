@@ -60,7 +60,7 @@ async def esegui_backup():
         # Messaggio di backup riuscito
         messaggio_backup = f"✅ Backup completato con successo.\nFile: {backup_filename}"
         await invia_messaggio(messaggio_backup, chat_id)
-        scrivi_log("Backup completato", nome_dispositivo="Server", indirizzo_ip="127.0.0.1")
+        scrivi_log("Backup completato")
 
         return True
 
@@ -68,7 +68,7 @@ async def esegui_backup():
         messaggio_errore = f"❌ Errore durante il backup: {e}"
         print(messaggio_errore)
         await invia_messaggio(messaggio_errore, chat_id)
-        scrivi_log("Errore Backup", nome_dispositivo="Server", indirizzo_ip="127.0.0.1")
+        scrivi_log("Errore Backup")
         return False
 
 # Funzione per il trasferimento via SCP
@@ -84,14 +84,14 @@ async def trasferisci_backup():
         # Scrittura nel log e invio messaggio
         messaggio = "✅ Trasferimento backup completato con successo."
         await invia_messaggio(messaggio, chat_id)
-        scrivi_log("Trasferimento completato", nome_dispositivo="Server", indirizzo_ip="127.0.0.1")
+        scrivi_log("Trasferimento completato")
         return True
 
     except subprocess.CalledProcessError as e:
         errore_msg = f"❌ Errore nel trasferimento: {e}"
         print(errore_msg)
         await invia_messaggio(errore_msg, chat_id)
-        scrivi_log("Errore nel trasferimento", nome_dispositivo="Server", indirizzo_ip="127.0.0.1")
+        scrivi_log("Errore nel trasferimento")
         return False
 
 # Esegue il backup e, se configurato, avvia il trasferimento
