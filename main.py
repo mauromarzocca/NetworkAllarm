@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-version = "11.0.0-beta10"
+version = "11.0.0-beta11"
 
 # Timestamp per health check dinamico del loop di monitoraggio
 last_monitor_heartbeat = time.time()
@@ -901,9 +901,11 @@ def get_gestione_dispositivo_keyboard():
         [KeyboardButton("⬅️ Menu Principale")]
     ], resize_keyboard=True, is_persistent=True)
 
-def get_manutenzione_keyboard():
+def get_manutenzione_keyboard(is_active=None):
+    attiva = modalita_manutenzione if is_active is None else bool(is_active)
+    toggle_btn = KeyboardButton("🔴 Disattiva Manutenzione") if attiva else KeyboardButton("🟢 Attiva Manutenzione")
     return ReplyKeyboardMarkup([
-        [KeyboardButton("✅ Attiva (ON)"), KeyboardButton("❌ Disattiva (OFF)")],
+        [toggle_btn],
         [KeyboardButton("🔧 Manutenzione Dispositivo")],
         [KeyboardButton("⬅️ Menu Principale")]
     ], resize_keyboard=True, is_persistent=True)
@@ -938,6 +940,62 @@ def get_system_advance_keyboard():
         [KeyboardButton("⬅️ Menu Principale")]
     ], resize_keyboard=True, is_persistent=True)
 
+def build_device_maintenance_card(indirizzo_ip):
+    """
+    Costruisce testo HTML e InlineKeyboardMarkup dinamica con pulsante singolo ON/OFF
+    per la gestione manutenzione di un singolo dispositivo.
+    """
+    nome_dispositivo = indirizzo_ip
+    in_maint = False
+    parent_ip = None
+    parent_maint = False
+    parent_nome = None
+
+    try:
+        with get_db_cursor() as cursor:
+            cursor.execute("SELECT Nome, Maintenence, parent_ip FROM monitor WHERE IP = %s", (indirizzo_ip,))
+            row = cursor.fetchone()
+            if row:
+                nome_dispositivo = row[0]
+                in_maint = bool(row[1])
+                parent_ip = row[2] if len(row) > 2 and row[2] else None
+                if parent_ip:
+                    cursor.execute("SELECT Nome, Maintenence FROM monitor WHERE IP = %s", (parent_ip,))
+                    p_row = cursor.fetchone()
+                    if p_row:
+                        parent_nome = p_row[0]
+                        parent_maint = bool(p_row[1])
+    except Exception as e:
+        print(f"Errore lettura stato manutenzione per {indirizzo_ip}: {e}")
+
+    scadenza = dispositivi_manutenzione_scadenza.get(indirizzo_ip)
+    if in_maint:
+        if scadenza:
+            stato_info = f"Attiva temporanea ({format_tempo_residuo(scadenza)})"
+        else:
+            stato_info = "Attiva (Manuale)"
+        toggle_btn = InlineKeyboardButton("🔴 Disattiva Manutenzione", callback_data=f"manut_act:off:{indirizzo_ip}")
+        temp_btn = InlineKeyboardButton("⏲️ Cambia Timer Temporaneo", callback_data=f"manut_temp_disp:{indirizzo_ip}")
+    else:
+        if parent_maint and parent_nome:
+            stato_info = f"Ereditata da {parent_nome} (Singola: Disattivata)"
+        else:
+            stato_info = "Disattivata"
+        toggle_btn = InlineKeyboardButton("🟢 Attiva Manutenzione", callback_data=f"manut_act:on:{indirizzo_ip}")
+        temp_btn = InlineKeyboardButton("⏲️ Manutenzione Temporanea", callback_data=f"manut_temp_disp:{indirizzo_ip}")
+
+    keyboard = [
+        [toggle_btn],
+        [temp_btn],
+        [InlineKeyboardButton("⬅️ Lista Dispositivi", callback_data='manutenzione_dispositivo')]
+    ]
+    msg_text = (
+        f"🔧 <b>Manutenzione: {html.escape(str(nome_dispositivo))}</b>\n"
+        f"IP: <code>{html.escape(str(indirizzo_ip))}</code>\n"
+        f"Stato: <b>{html.escape(stato_info)}</b>"
+    )
+    return msg_text, InlineKeyboardMarkup(keyboard)
+
 @richiede_autorizzazione
 async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global manutenzione_programmata_scadenza
@@ -961,7 +1019,14 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 pass
             return
 
-    await query.answer()
+    _toast_prefixes = (
+        'toggle_inv:', 'toggle_inv_',
+        'manutenzione_on_global', 'manutenzione_off_global',
+        'dissocia_padre:', 'associa_padre:', 'set_padre:',
+        'manut_act:', 'manut_temp_val:', 'manut_temp_val_'
+    )
+    if not (query.data and query.data.startswith(_toast_prefixes)):
+        await query.answer()
     
     if query.data == 'inizio_manutenzione' and not modalita_manutenzione:
         await avvia_manutenzione(update, context)
@@ -1156,6 +1221,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.answer("⚠️ Nessun altro host autonomo disponibile da usare come Padre.", show_alert=True)
             return
 
+        await query.answer()
         pulsanti = []
         for c_nome, c_ip in candidati:
             pulsanti.append(InlineKeyboardButton(f"🏢 {c_nome}", callback_data=f"set_padre:{indirizzo_ip}:{c_ip}"))
@@ -1202,22 +1268,14 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Gestione delle azioni di manutenzione
     elif query.data.startswith("manut_disp:") or (query.data.startswith("manutenzione_") and len(query.data.split("_")) == 3):
         indirizzo_ip = query.data.split(":", 1)[1] if ":" in query.data else query.data.rsplit("_", 1)[1]
-        nome_dispositivo = get_device_name_by_ip(indirizzo_ip)
-        keyboard = [
-            [InlineKeyboardButton("Manutenzione ON", callback_data=f"manut_act:on:{indirizzo_ip}"),
-             InlineKeyboardButton("Manutenzione OFF", callback_data=f"manut_act:off:{indirizzo_ip}")],
-            [InlineKeyboardButton("Manutenzione Temporanea", callback_data=f"manut_temp_disp:{indirizzo_ip}")],
-            [InlineKeyboardButton("⬅️ Lista Dispositivi", callback_data='manutenzione_dispositivo')]
-        ]
-        msg_text = f"Gestione manutenzione per {nome_dispositivo}:"
-        reply_markup = InlineKeyboardMarkup(keyboard)
+        msg_text, reply_markup = build_device_maintenance_card(indirizzo_ip)
         if query and query.message:
             try:
-                await query.edit_message_text(msg_text, reply_markup=reply_markup)
+                await query.edit_message_text(msg_text, reply_markup=reply_markup, parse_mode="HTML")
             except Exception:
-                await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup)
+                await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup, parse_mode="HTML")
         else:
-            await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup)
+            await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup, parse_mode="HTML")
     elif query.data.startswith("manut_temp_disp:") or (query.data.startswith("manutenzione_") and "temp_disp" in query.data):
         indirizzo_ip = query.data.split(":", 1)[1] if ":" in query.data else query.data.rsplit("_", 1)[1]
         nome_dispositivo = get_device_name_by_ip(indirizzo_ip)
@@ -1227,15 +1285,15 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
              InlineKeyboardButton("2 Ore", callback_data=f"manut_temp_val:120:{indirizzo_ip}")],
             [InlineKeyboardButton("⬅️ Torna al Dispositivo", callback_data=f"manut_disp:{indirizzo_ip}")]
         ]
-        msg_text = f"Durata manutenzione per {nome_dispositivo}:"
+        msg_text = f"⏲️ Durata manutenzione per <b>{html.escape(str(nome_dispositivo))}</b>:"
         reply_markup = InlineKeyboardMarkup(keyboard)
         if query and query.message:
             try:
-                await query.edit_message_text(msg_text, reply_markup=reply_markup)
+                await query.edit_message_text(msg_text, reply_markup=reply_markup, parse_mode="HTML")
             except Exception:
-                await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup)
+                await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup, parse_mode="HTML")
         else:
-            await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup)
+            await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup, parse_mode="HTML")
     elif query.data.startswith("manut_act:") or (query.data.startswith("manutenzione_") and len(query.data.split("_")) == 4):
         if ":" in query.data:
             _, action, indirizzo_ip = query.data.split(":", 2)
@@ -1247,14 +1305,19 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             dispositivi_manutenzione_scadenza.pop(indirizzo_ip, None)
             save_maintenance_data(individual_expiries=dispositivi_manutenzione_scadenza)
         await manutenzione(update, context, action, nome_dispositivo, indirizzo_ip)
-        msg_text = f"Manutenzione {'Attiva' if action == 'on' else 'Disattiva'} su {nome_dispositivo} - {indirizzo_ip}"
+        toast_msg = f"🔧 Manutenzione attivata su {nome_dispositivo}" if action == "on" else f"✅ Manutenzione disattivata su {nome_dispositivo}"
+        try:
+            await query.answer(toast_msg, show_alert=False)
+        except Exception:
+            pass
+        msg_text, reply_markup = build_device_maintenance_card(indirizzo_ip)
         if query and query.message:
             try:
-                await query.edit_message_text(msg_text)
+                await query.edit_message_text(msg_text, reply_markup=reply_markup, parse_mode="HTML")
             except Exception:
-                await invia_messaggio_ui(msg_text, chat_id)
+                await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup, parse_mode="HTML")
         else:
-            await invia_messaggio_ui(msg_text, chat_id)
+            await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup, parse_mode="HTML")
     elif query.data.startswith("manut_temp_val:") or query.data.startswith("manut_temp_val_"):
         if ":" in query.data:
             _, minuti_str, indirizzo_ip = query.data.split(":", 2)
@@ -1269,14 +1332,18 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         save_maintenance_data(individual_expiries=dispositivi_manutenzione_scadenza)
         await manutenzione(update, context, "on", nome_dispositivo, indirizzo_ip)
         fine_orario = scadenza.strftime('%H:%M:%S')
-        msg_text = f"⏳ Manutenzione temporanea per {nome_dispositivo} attivata per {minuti} minuti (fine prevista: ore {fine_orario})."
+        try:
+            await query.answer(f"⏳ Manutenzione {minuti}m attivata (fine {fine_orario})", show_alert=False)
+        except Exception:
+            pass
+        msg_text, reply_markup = build_device_maintenance_card(indirizzo_ip)
         if query and query.message:
             try:
-                await query.edit_message_text(msg_text)
+                await query.edit_message_text(msg_text, reply_markup=reply_markup, parse_mode="HTML")
             except Exception:
-                await invia_messaggio_ui(msg_text, chat_id)
+                await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup, parse_mode="HTML")
         else:
-            await invia_messaggio_ui(msg_text, chat_id)
+            await invia_messaggio_ui(msg_text, chat_id, reply_markup=reply_markup, parse_mode="HTML")
     # Gestione della conferma di aggiunta
     elif query.data.startswith("conferma_aggiunta:") or query.data.startswith("conferma_aggiunta_"):
         conferma = "si" if "si" in query.data else "no"
@@ -1390,21 +1457,21 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await menu_gestione_dispositivo(update, context)
 
     # --- 3. SOTTOMENU MANUTENZIONE ---
-    elif text in ("✅ Attiva (ON)", "✅ Attiva Manutenzione"):
+    elif text in ("🟢 Attiva Manutenzione", "✅ Attiva (ON)", "✅ Attiva Manutenzione"):
         if not modalita_manutenzione:
             await avvia_manutenzione(update, context)
             msg_text = "🔧 <b>Manutenzione Globale Attivata!</b>"
         else:
-            msg_text = "⚠️ La manutenzione globale è già attiva."
+            msg_text = "ℹ️ La manutenzione globale è già attiva."
         await invia_messaggio_ui(msg_text, chat_id, reply_markup=get_manutenzione_keyboard(), parse_mode="HTML")
-    elif text in ("❌ Disattiva (OFF)", "❌ Disattiva Manutenzione"):
+    elif text in ("🔴 Disattiva Manutenzione", "❌ Disattiva (OFF)", "❌ Disattiva Manutenzione"):
         if modalita_manutenzione:
             manutenzione_programmata_scadenza = None
             save_maintenance_data(clear_global=True)
             await termina_manutenzione(update, context)
             msg_text = "✅ <b>Manutenzione Globale Disattivata!</b>"
         else:
-            msg_text = "⚠️ La manutenzione globale non è attiva."
+            msg_text = "ℹ️ La manutenzione globale è già disattivata."
         await invia_messaggio_ui(msg_text, chat_id, reply_markup=get_manutenzione_keyboard(), parse_mode="HTML")
     elif text == "🔧 Manutenzione Dispositivo":
         await gestisci_manutenzione(update, context)
@@ -1447,12 +1514,16 @@ async def menu_manutenzione(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             stato_info = "Attiva (Manuale)"
 
+    azione_desc = (
+        "• <b>🔴 Disattiva Manutenzione</b>: ripristina il normale monitoraggio\n"
+        if modalita_manutenzione else
+        "• <b>🟢 Attiva Manutenzione</b>: sospende le notifiche e gli allarmi\n"
+    )
     messaggio = (
         f"🔧 <b>Gestione Manutenzione Globale</b>\n"
         f"Stato attuale: <b>{stato_info}</b>\n\n"
         f"Seleziona un'operazione dai pulsanti della tastiera in basso:\n"
-        f"• <b>✅ Attiva (ON)</b>: sospende le notifiche e gli allarmi\n"
-        f"• <b>❌ Disattiva (OFF)</b>: ripristina il normale monitoraggio\n"
+        f"{azione_desc}"
         f"• <b>🔧 Manutenzione Dispositivo</b>: gestisci i singoli host\n"
         f"• <b>⬅️ Menu Principale</b>: ritorna al menu principale"
     )
@@ -2868,7 +2939,7 @@ def main():
         r"🖥️ System Advance|⚙️ Gestione Dispositivo|☑️ Start|"
         r"➕ Aggiungi Dispositivo|➕ Aggiungi|✏️ Modifica Dispositivo|✏️ Modifica|"
         r"🗑️ Cancella Dispositivo|🗑️ Rimuovi Dispositivo|🗑️ Cancella|👻 Modalità Invisibile|"
-        r"✅ Attiva \(ON\)|✅ Attiva Manutenzione|❌ Disattiva \(OFF\)|❌ Disattiva Manutenzione|🔧 Manutenzione Dispositivo|"
+        r"🟢 Attiva Manutenzione|🔴 Disattiva Manutenzione|✅ Attiva \(ON\)|✅ Attiva Manutenzione|❌ Disattiva \(OFF\)|❌ Disattiva Manutenzione|🔧 Manutenzione Dispositivo|"
         r"⏱️ 30 Minuti|⏱️ 1 Ora|⏱️ 2 Ore|"
         r"⬅️ Menu Principale|⬅️ Gestione Dispositivo|⬅️ Torna a Manutenzione|❌ Annulla)$"
     )

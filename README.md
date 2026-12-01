@@ -1,6 +1,6 @@
 # NetworkAllarm
 
-Versione : 11.0.0-beta10
+Versione : 11.0.0-beta11
 
 ![logo](/img/logo.png)
 
@@ -361,6 +361,8 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
 - Versione 11.0.0-beta10 : Restyling Stato Connessioni (Albero a 2 Righe, Riepilogo & Sezione Invisibili):
   - **Intestazione Riepilogativa:** Contatori immediati in testa al report (`🟢 Online · 🔴 Offline · 🔧 Manut. · 👻 Invisibili`).
   - **Layout Albero a 2 Righe Mobile-First:** Indentazione tipografica con spazi fissi (`em-space`), IP cliccabili in `<code>`, dettagli di manutenzione/ereditarietà sulla seconda riga e sezione `👻 Modalità Invisibile` dedicata in fondo.
+- Versione 11.0.0-beta11 : Pulsanti Dinamici Singoli ON/OFF per Manutenzione Globale & Dispositivo:
+  - **Pulsante Unico Dinamico ON/OFF:** Unificati i pulsanti di manutenzione globale (`ReplyKeyboard`) e per singolo dispositivo (`InlineKeyboard`) in un singolo pulsante contestuale (`🟢 Attiva Manutenzione` / `🔴 Disattiva Manutenzione`) con aggiornamento istantaneo in-place, feedback toast nativo e protezione idempotente anti-desync.
 
 ---
 
