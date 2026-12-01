@@ -1,6 +1,6 @@
 # NetworkAllarm
 
-Versione : 11.0.0-beta15
+Versione : 11.0.0-beta16
 
 ![logo](/img/logo.png)
 
@@ -371,6 +371,9 @@ Per le versioni precedenti, consultare il [Changelog](./CHANGELOG.md).
   - **Pulizia Continua dopo Restart/Update/Failover:** Gli ID dei messaggi della chat privata (`_chat_interactions`) vengono ora salvati e sincronizzati automaticamente in `log/stato/chat_interactions.json` (con verifica preventiva di esistenza e scrittura sicura), permettendo la cancellazione dei messaggi precedenti anche dopo riavvii, cambi versione o switch di nodo.
 - Versione 11.0.0-beta15 : Griglia Uniforme a 2 Colonne per Tutti gli Elenchi Dispositivi:
   - **Layout 2 Colonne + Ritorno in Solitario:** Tutti gli elenchi cliccabili di dispositivi (`Manutenzione Dispositivo`, `System Advance`, `Modifica`, `Cancella`, `Modalità Invisibile` e `Associa a Padre`) adottano una griglia uniforme a 2 colonne con il comando di ritorno al menu isolato sull'ultima riga in basso.
+- Versione 11.0.0-beta16 : Consolidamento Pre-Release, Fix Blackout Padre-Figlio & Allineamento Setup:
+  - **Fix Critico Allarme Blackout:** Risolto il calcolo `tutti_offline` in presenza di sotto-dispositivi silenziati o in manutenzione ereditata dal Padre.
+  - **Protezione 2 Livelli & Integrità IP:** Bloccata la nidificazione accidentale a 3 livelli, propagato `parent_ip` su `conferma_modifica:si`, allineati `setup.py` e `config.example.py` (`parent_ip` e `PARENT_RECOVERY_GRACE_PERIOD = 180`) e rimossi gli import residui inutilizzati.
 
 ---
 

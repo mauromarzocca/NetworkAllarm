@@ -50,6 +50,7 @@ CHECK_INTERVAL = 30          # Secondi di pausa tra un ciclo di scansione e il s
 OFFLINE_THRESHOLD = 5        # Controlli consecutivi falliti prima di dichiarare OFFLINE (default: 5)
 ONLINE_THRESHOLD = 3         # Controlli consecutivi riusciti prima di dichiarare ONLINE (default: 3)
 TEMPO_NOTIFICA_DISPOSITIVO = 1800  # Secondi tra i promemoria periodici per dispositivi offline (default: 30 min)
+PARENT_RECOVERY_GRACE_PERIOD = 180 # Secondi di tolleranza avvio sotto-VM dopo il ripristino dell'host padre (default: 3 min)
 
 # Identificazione Nodi (Hostname -> Nome visualizzato)
 PRIMARY_HOSTNAME = "first_device"

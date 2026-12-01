@@ -6,13 +6,12 @@ import sys
 from functools import wraps
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from telegram import Bot, Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton
-from telegram.ext import ApplicationBuilder, CommandHandler,CallbackContext, CallbackQueryHandler, MessageHandler, filters, ContextTypes
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton
+from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
 import pytz
 import config
 import mysql.connector
 from mysql.connector import pooling
-import socket
 from utils import scrivi_log, invia_messaggio, invia_messaggi_divisi, get_current_log_path, check_new_release, invia_messaggio_sync, get_nodo_corrente
 import ipaddress
 import paramiko
@@ -25,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-version = "11.0.0-beta15"
+version = "11.0.0-beta16"
 
 # Timestamp per health check dinamico del loop di monitoraggio
 last_monitor_heartbeat = time.time()
@@ -1344,9 +1343,16 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         nome_dispositivo = get_device_name_by_ip(indirizzo_ip)
         parent_ip = get_device_parent_ip(indirizzo_ip)
         parent_nome = get_device_name_by_ip(parent_ip) if parent_ip else None
+        figli_esistenti = get_device_children(indirizzo_ip)
 
-        info_ruolo = f"🔗 <b>Host Padre:</b> {parent_nome} (<code>{parent_ip}</code>)" if parent_ip else "🔗 <b>Ruolo:</b> Host Autonomo"
-        msg_text = f"⚙️ <b>Gestione Host: {nome_dispositivo}</b>\nIP: <code>{indirizzo_ip}</code>\n{info_ruolo}\n\nSeleziona l'azione desiderata:"
+        if parent_ip:
+            info_ruolo = f"🔗 <b>Host Padre:</b> {html.escape(str(parent_nome))} (<code>{html.escape(str(parent_ip))}</code>)"
+        elif figli_esistenti:
+            info_ruolo = f"🏢 <b>Ruolo:</b> Host Padre ({len(figli_esistenti)} sotto-dispositiv{'o' if len(figli_esistenti) == 1 else 'i'})"
+        else:
+            info_ruolo = "🔗 <b>Ruolo:</b> Host Autonomo"
+
+        msg_text = f"⚙️ <b>Gestione Host: {html.escape(str(nome_dispositivo))}</b>\nIP: <code>{html.escape(str(indirizzo_ip))}</code>\n{info_ruolo}\n\nSeleziona l'azione desiderata:"
 
         keyboard = [
             [InlineKeyboardButton("✏️ Modifica Nome", callback_data=f"mod_nome:{indirizzo_ip}"),
@@ -1355,10 +1361,10 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         if parent_ip:
             keyboard.append([
-                InlineKeyboardButton(f"🔓 Dissocia da Padre", callback_data=f"dissocia_padre:{indirizzo_ip}"),
+                InlineKeyboardButton("🔓 Dissocia da Padre", callback_data=f"dissocia_padre:{indirizzo_ip}"),
                 InlineKeyboardButton("🔄 Cambia Padre", callback_data=f"associa_padre:{indirizzo_ip}")
             ])
-        else:
+        elif not figli_esistenti:
             keyboard.append([
                 InlineKeyboardButton("🔗 Associa a Padre", callback_data=f"associa_padre:{indirizzo_ip}")
             ])
@@ -1427,6 +1433,14 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif query.data.startswith("associa_padre:"):
         indirizzo_ip = query.data.split(":", 1)[1]
         nome_dispositivo = get_device_name_by_ip(indirizzo_ip)
+        figli_esistenti = get_device_children(indirizzo_ip)
+        if figli_esistenti:
+            await query.answer(
+                f"⚠️ {nome_dispositivo} è già Host Padre di {len(figli_esistenti)} sotto-dispositivi. Dissocia prima i suoi figli.",
+                show_alert=True
+            )
+            return
+
         with get_db_cursor() as cursor:
             cursor.execute("SELECT Nome, IP FROM monitor WHERE IP != %s AND (parent_ip IS NULL OR parent_ip = '')", (indirizzo_ip,))
             candidati = cursor.fetchall()
@@ -1440,7 +1454,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         for c_nome, c_ip in candidati:
             pulsanti.append(InlineKeyboardButton(f"🏢 {c_nome}", callback_data=f"set_padre:{indirizzo_ip}:{c_ip}"))
         keyboard = build_device_grid_keyboard(pulsanti, back_text="⬅️ Annulla", back_callback=f"modifica:{indirizzo_ip}")
-        msg_text = f"🔗 <b>Associa a Padre</b>\n\nSeleziona l'Host Padre per <b>{nome_dispositivo}</b> (<code>{indirizzo_ip}</code>):"
+        msg_text = f"🔗 <b>Associa a Padre</b>\n\nSeleziona l'Host Padre per <b>{html.escape(str(nome_dispositivo))}</b> (<code>{html.escape(str(indirizzo_ip))}</code>):"
         try:
             await query.edit_message_text(msg_text, reply_markup=keyboard, parse_mode="HTML")
         except Exception:
@@ -1452,6 +1466,10 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parent_ip = parts[2]
         child_name = get_device_name_by_ip(child_ip)
         parent_name = get_device_name_by_ip(parent_ip)
+
+        if get_device_children(child_ip):
+            await query.answer("⚠️ Impossibile associare un dispositivo che è già Host Padre (gerarchia max 2 livelli).", show_alert=True)
+            return
 
         with get_db_cursor(commit=True) as cursor:
             cursor.execute("UPDATE monitor SET parent_ip = %s WHERE IP = %s", (parent_ip, child_ip))
@@ -1595,6 +1613,8 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if conferma == "si":
             if nuovo_nome and nuovo_indirizzo_ip and vecchio_nome and vecchio_indirizzo_ip:
                 with get_db_cursor(commit=True) as cursor:
+                    if nuovo_indirizzo_ip != vecchio_indirizzo_ip:
+                        cursor.execute("UPDATE monitor SET parent_ip = %s WHERE parent_ip = %s", (nuovo_indirizzo_ip, vecchio_indirizzo_ip))
                     query_sql = ("UPDATE monitor SET Nome = %s, IP = %s, Maintenence = TRUE WHERE Nome = %s AND IP = %s")
                     cursor.execute(query_sql, (nuovo_nome, nuovo_indirizzo_ip, vecchio_nome, vecchio_indirizzo_ip))
                 scrivi_log(f"Modificato Dispositivo : {vecchio_nome} - {vecchio_indirizzo_ip} -> {nuovo_nome} - {nuovo_indirizzo_ip}")
@@ -2907,7 +2927,7 @@ async def monitoraggio():
 
             if not modalita_manutenzione:
                 tutti_offline = True
-                dispositivi_monitorati = 0
+                monitorati_ips = []
 
                 try:
                     with get_db_cursor() as cursor:
@@ -2986,7 +3006,7 @@ async def monitoraggio():
                         else:
                             parent_recovery_times.pop(parent_ip, None)
 
-                    dispositivi_monitorati += 1
+                    monitorati_ips.append(indirizzo_ip)
 
                     connessione_attuale = await controlla_connessione(indirizzo_ip, skip_maintenance_check=True)
                     stato_precedente = stato_precedente_connessioni.get(indirizzo_ip, None)
@@ -3047,12 +3067,12 @@ async def monitoraggio():
                                 )
                                 ultima_notifica[indirizzo_ip] = datetime.now()
 
-                # Gestione Allarme Generale "Tutti Offline" basato sugli stati confermati
-                if dispositivi_monitorati > 0:
+                # Gestione Allarme Generale "Tutti Offline" basato solo sui dispositivi effettivamente monitorati
+                # (esclude invisibili, in manutenzione diretta/ereditata e sotto-dispositivi silenziati da padre offline)
+                if monitorati_ips:
                     tutti_offline = all(
-                        stato_precedente_connessioni.get(item[1]) is False
-                        for item in dispositivi
-                        if not item[2] and not (item[3] if len(item) > 3 else False)
+                        stato_precedente_connessioni.get(ip) is False
+                        for ip in monitorati_ips
                     )
                 else:
                     tutti_offline = False

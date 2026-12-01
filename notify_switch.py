@@ -2,7 +2,6 @@
 # notify_switch.py
 import os
 import sys
-import socket
 
 # Siamo nella root, aggiungiamo la current dir al path
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))

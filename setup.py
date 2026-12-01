@@ -197,13 +197,14 @@ HEALTH_SERVER_PORT = 8081
 # Threading
 MAX_WORKERS = 10
 
-# Network Ping & Hysteresis Settings (v10.7.0)
+# Network Ping & Hysteresis Settings (v11)
 PING_COUNT = 3
 PING_TIMEOUT = 1
 CHECK_INTERVAL = 30
 OFFLINE_THRESHOLD = 5
 ONLINE_THRESHOLD = 3
 TEMPO_NOTIFICA_DISPOSITIVO = 1800
+PARENT_RECOVERY_GRACE_PERIOD = 180
 
 # Node Identification
 PRIMARY_HOSTNAME = "{primary_hostname}"
@@ -264,12 +265,17 @@ def setup_db(conf):
             Nome VARCHAR(255) NOT NULL,
             IP VARCHAR(255) NOT NULL UNIQUE,
             Maintenence BOOLEAN DEFAULT FALSE,
-            Invisibile BOOLEAN DEFAULT FALSE
+            Invisibile BOOLEAN DEFAULT FALSE,
+            parent_ip VARCHAR(255) NULL DEFAULT NULL
         ) AUTO_INCREMENT=1;
         """
         cursor.execute(create_table_query)
         try:
             cursor.execute("ALTER TABLE monitor ADD COLUMN Invisibile BOOLEAN DEFAULT FALSE;")
+        except Exception:
+            pass
+        try:
+            cursor.execute("ALTER TABLE monitor ADD COLUMN parent_ip VARCHAR(255) NULL DEFAULT NULL;")
         except Exception:
             pass
         print("Tabella 'monitor' verificata.")
